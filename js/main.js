@@ -155,7 +155,7 @@ function stepCal(ts) {   // clicks are queued on the audio clock a little ahead
 /* ---------- frame ---------- */
 let prev = 0;
 function frame(ts) {
-  requestAnimationFrame(frame); const dt = Math.min(0.05, Math.max(0.001, (ts - prev) / 1000)); if (prev) gfx.watch((ts - prev) / 1000); prev = ts;
+  requestAnimationFrame(frame); const dt = Math.min(0.05, Math.max(0.001, (ts - prev) / 1000)); if (prev && state === 'play' && settings.quality === 'auto') gfx.watch((ts - prev) / 1000); prev = ts;   // loading work must not count as a slow GPU
   input.poll(); const f = audio.features(); if (cal) stepCal(ts);
   if (state === 'hub' || state === 'loading' || state === 'error') {
     fly = flyTo ? Math.min(1, fly + dt / 1.35) : 0;
