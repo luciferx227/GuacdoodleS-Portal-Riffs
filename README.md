@@ -1,0 +1,100 @@
+# GuacdoodleS: Portal Riffs
+
+A 3D rhythm game that runs in the browser. Pick a character in SanctuSonuS, fly through the portal and play their track on a five-lane highway.
+
+There is no build step. Every file in this repository is served as it is, and three.js and the fonts are included in `vendor`.
+
+## Run it on your computer
+
+Browsers block JavaScript modules on pages opened by double-clicking, so start a small web server in this folder:
+
+```powershell
+python -m http.server 8000
+```
+
+Then open <http://localhost:8000>. The chart editor is at <http://localhost:8000/editor.html>.
+
+## Controls
+
+| Action | Keyboard | Touch |
+| --- | --- | --- |
+| Five lanes | A S D J K | Five pads |
+| Portal Power, when the ring is full | Space | Tap the ring |
+| Pause | Esc | Pause button |
+| Strum, only in strum mode | Enter | |
+
+All keys and gamepad buttons can be changed in Settings. Guitar controllers that the browser reports as gamepads use green, red, yellow, blue and orange for the five lanes.
+
+Playing on Bluetooth headphones? Open Settings and choose **Calibrate by tapping**.
+
+## Add a real song
+
+The 13 tracks that come with the game are generated in code and labelled "Demo track". To replace one:
+
+1. Name your MP3 after the character's id and put it in `assets/songs`, for example `assets/songs/guac.mp3`. A file with that name is already there. It is empty, and you should overwrite it.
+2. Reload the game. It finds the tempo and writes a chart the first time you play the song.
+
+The ids are `guac`, `bodhi`, `gastamon`, `tobias`, `lionel`, `fabio`, `drazzy`, `braxton`, `jaylien`, `weston`, `regiogie`, `gandolph` and `strings`.
+
+The empty MP3 and `{}` chart files are placeholders. They mean "no song here yet" and stop the browser reporting missing files.
+
+To set a title, artist or section, edit that character's `song(...)` entry in `js/characters.js`:
+
+```js
+song: song('guac', { title: 'Your title', artist: 'Your artist', startTime: 12, endTime: 192, bpm: 140, offset: 0.05 })
+```
+
+`startTime` and `endTime` are seconds. Without them the game plays the first 180 seconds. Leave out `bpm` and `offset` to detect them.
+
+Only add music that you have the right to publish. Anything in the repository can be downloaded by anyone.
+
+## Make a chart
+
+A generated chart is a good start. A chart edited by hand plays better.
+
+1. Open `editor.html` and pick a character, or open an audio file.
+2. Press **Play** with **Beat clicks** on. If the clicks drift from the music, press **Tap beat** in time with it, or type the BPM and offset.
+3. Press **Generate all four** after changing the beat.
+4. Edit the notes:
+   - Click an empty spot to add a note. Keep dragging right to make it a hold.
+   - Drag a note to move it. Drag the end of a hold to change its length.
+   - Right-click a note, or select it and press Delete, to remove it.
+   - Shift-click selects several. The arrow keys nudge them, and Shift with left or right changes their length.
+   - A S D J K add notes at the playhead, also while the song plays.
+   - Space plays and pauses. Ctrl+Z undoes. Ctrl with the mouse wheel zooms.
+5. Use **½ speed** to check fast parts. The pitch drops too.
+6. Press **Export JSON** and save the file as `assets/charts/<id>.json`, replacing the placeholder.
+
+Your edits are also kept in the browser until you clear its data.
+
+Chart format, with times in seconds and lanes from 0 to 4:
+
+```json
+{ "bpm": 140, "offset": 0.05, "difficulties": { "easy": [{ "t": 1.2, "lane": 0, "len": 0 }], "medium": [], "hard": [], "expert": [] } }
+```
+
+## Publish on GitHub Pages
+
+1. Push this folder to the `main` branch of a GitHub repository.
+2. On GitHub, open **Settings > Pages**.
+3. Under **Build and deployment**, choose **Deploy from a branch**, then `main` and `/ (root)`, and save.
+4. Wait a minute or two, then open the address shown on that page.
+
+Every later push to `main` updates the site.
+
+## Where things are
+
+| Path | Contents |
+| --- | --- |
+| `js/config.js` | Game title, hub name, lanes and timing windows |
+| `js/characters.js` | Characters, palettes, art and song settings |
+| `js/songs.js`, `js/synth.js`, `js/render.js` | Demo tracks, instruments and the mixer |
+| `js/audio.js`, `js/scoring.js`, `js/input.js` | Playback and clock, judging, controls |
+| `js/chart.js` | Beat detection and chart generation |
+| `js/highway.js`, `js/stage.js`, `js/worlds.js`, `js/effects.js` | Everything drawn in 3D |
+| `js/ui.js`, `js/main.js` | Menus, HUD and game flow |
+| `js/editor.js` | Chart editor |
+
+Add `?autoplay` to the address to watch the game play itself. Scores are not saved in that mode.
+
+three.js is MIT licensed. The fonts use the SIL Open Font License or Apache License 2.0. Their licence files are in `vendor`.
