@@ -1,4 +1,5 @@
 // Change the name of the game here. Every screen, the tab title and the editor read it.
+// Link previews cannot: their text is in the og: lines of index.html.
 export const GAME_TITLE = 'GuacdoodleS: Portal Riffs';
 export const HUB_NAME = 'SanctuSonuS';
 

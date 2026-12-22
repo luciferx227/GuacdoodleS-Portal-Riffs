@@ -7,6 +7,9 @@ const POINTS = { perfect: 100, great: 75, good: 50 }, WEIGHT = { perfect: 1, gre
 const VIBE = { perfect: 0.015, great: 0.011, good: 0.005 }, MISS_VIBE = { easy: 0.022, medium: 0.027, hard: 0.031, expert: 0.031 };
 const SUSTAIN_PER_BEAT = 50, DROP_GRACE = 0.16;
 export const POWER_SECS = 8;
+// With No Fail a song always reaches the end, so finishing alone proves nothing. It counts when the
+// vibe never ran out, or when at least half the notes were hit.
+const CLEAR_AT = 0.5;
 
 export function prepareNotes(list, { bpm, offset }, from, to) {
   const bar8 = (60 / bpm) * 32;
@@ -35,7 +38,7 @@ export class Session {
     Object.assign(this, { notes, bpm, difficulty, noFail, strum, grabs, on });
     this.lanes = [0, 1, 2, 3, 4].map((l) => notes.filter((n) => n.lane === l)); this.head = [0, 0, 0, 0, 0]; this.active = [null, null, null, null, null];
     this.groups = []; for (const n of notes) (this.groups[n.group] ??= []).push(n); this.gHead = 0;
-    this.down = [false, false, false, false, false]; this.score = 0; this.combo = 0; this.maxCombo = 0; this.meter = 0; this.powerUntil = -Infinity; this.vibe = 0.7; this.failed = false; this.t = -1e9;
+    this.down = [false, false, false, false, false]; this.score = 0; this.combo = 0; this.maxCombo = 0; this.meter = 0; this.powerUntil = -Infinity; this.vibe = 0.7; this.emptied = false; this.failed = false; this.t = -1e9;
     this.count = { perfect: 0, great: 0, good: 0, miss: 0, early: 0, late: 0, stray: 0, stolen: 0 }; this.w = 0; this.judged = 0;
   }
   get power() { return this.t < this.powerUntil; }
@@ -43,7 +46,8 @@ export class Session {
   get comboMult() { return this.combo >= 30 ? 4 : this.combo >= 20 ? 3 : this.combo >= 10 ? 2 : 1; }
   get mult() { return this.comboMult * (this.power ? 2 : 1); }
   get accuracy() { return this.judged ? this.w / this.judged : 0; }
-  get stars() { const a = this.accuracy; return a >= 0.95 ? 5 : a >= 0.86 ? 4 : a >= 0.74 ? 3 : a >= 0.58 ? 2 : 1; }
+  get cleared() { return this.judged > 0 && (!this.emptied || this.accuracy >= CLEAR_AT); }
+  get stars() { const a = this.accuracy; return !this.cleared ? 0 : a >= 0.95 ? 5 : a >= 0.86 ? 4 : a >= 0.74 ? 3 : a >= 0.58 ? 2 : 1; }
   grabOn(lane) { return this.grabs.find((g) => g.state === 'held' && g.lane === lane); }
 
   press(lane, t) {
@@ -93,9 +97,17 @@ export class Session {
   stray(lane, breaks = false) { this.count.stray++; this.addVibe(-0.012); if (breaks) this.breakCombo(); this.on('stray', lane); }
   breakCombo() { const c = this.combo; this.combo = 0; if (c >= 10) this.on('break', c); }
   miss(n) { n.state = MISSED; this.count.miss++; this.judged++; this.breakCombo(); this.addVibe(-MISS_VIBE[this.difficulty] * (this.power ? 0.5 : 1)); this.on('miss', n); }
-  addVibe(v) { if (this.failed) return; this.vibe = Math.max(0, Math.min(1, this.vibe + v)); if (this.vibe <= 0 && !this.noFail) { this.failed = true; this.on('fail'); } }
+  addVibe(v) { if (this.failed) return; this.vibe = Math.max(0, Math.min(1, this.vibe + v)); if (this.vibe <= 0) { this.emptied = true; if (!this.noFail) { this.failed = true; this.on('fail'); } } }
   sustainTo(n, t) { const e = Math.min(t, n.t + n.len); if (e > n.held) { this.score += ((e - n.held) * this.bpm / 60) * SUSTAIN_PER_BEAT * this.mult; n.held = e; } }
   special() { if (this.meter < 0.999 || this.power || this.failed) return false; this.meter = 0; this.powerUntil = this.t + POWER_SECS; this.on('power'); return true; }
+
+  // The tutorial deals its notes as it goes. They must come later than every note so far.
+  add(list) {
+    const out = list.map((n) => ({ id: 0, len: 0, star: false, charge: 0, ...n, state: PENDING, holding: false, held: 0, dropped: false }));
+    for (const n of out) { const last = this.notes[this.notes.length - 1]; n.id = this.notes.length; n.group = !last ? 0 : n.t - last.t > 0.004 ? last.group + 1 : last.group; this.notes.push(n); this.lanes[n.lane].push(n); (this.groups[n.group] ??= []).push(n); }
+    return out;
+  }
+  fillMeter() { if (this.power || this.meter >= 0.999) return; this.meter = 1; this.on('ready'); }
 
   // Advance to song time t. Works at any frame rate because every check is absolute.
   update(t) {
@@ -119,5 +131,5 @@ export class Session {
     }
     while (this.gHead < this.groups.length && this.groups[this.gHead].every((n) => n.state !== PENDING)) this.gHead++;
   }
-  result() { return { score: Math.round(this.score), accuracy: this.accuracy, maxCombo: this.maxCombo, count: { ...this.count }, stars: this.stars, total: this.notes.length, fullCombo: this.count.miss === 0 && this.judged > 0, failed: this.failed }; }
+  result() { return { score: Math.round(this.score), accuracy: this.accuracy, maxCombo: this.maxCombo, count: { ...this.count }, stars: this.stars, cleared: this.cleared, total: this.notes.length, fullCombo: this.count.miss === 0 && this.judged > 0, failed: this.failed }; }
 }

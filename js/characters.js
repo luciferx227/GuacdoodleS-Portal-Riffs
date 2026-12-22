@@ -19,7 +19,7 @@ export const CHARACTERS = [
   { id: 'tobias', name: 'Tobias the Soul Toad', world: 'Poppy Pond', genre: 'Electro Soul, Trip Hop', colors: ['#1b120c', '#C8742E', '#E53935', '#F3E3C8'], font: 'Righteous', quote: 'Every scratch tells a story, baby.',
     art: { files: ['tobias0', 'tobias1', 'tobias2'], pfp: 'tobias-pfp', turn: [2, 1] }, song: song('tobias') },
   { id: 'lionel', name: 'Lionel the Classical Lion', world: 'Goldenmane Kingdom', genre: 'Orchestral Bass', colors: ['#2a0710', '#C9A24B', '#f3d98b', '#FBF3E0'], font: 'Playfair Display', italic: true, quote: 'Fortissimo, darling. Always fortissimo.',
-    art: { files: ['sebastian0', 'sebastian1', 'sebastian2', 'sebastian3', 'sebastian4'], pfp: 'lionel-pfp', turn: [3, 4, 2], alt: [1, 3], h: [1, 1, 0.9, 1, 1] }, song: song('lionel') },
+    art: { files: ['lionel0', 'lionel1', 'lionel2', 'lionel3', 'lionel4'], pfp: 'lionel-pfp', turn: [3, 4, 2], alt: [1, 3], h: [1, 1, 0.9, 1, 1] }, song: song('lionel') },
   { id: 'fabio', name: 'Fabio the Funky Flamingo', world: 'The Twisted Grove', genre: 'Disco House, Electro Swing, Moombahton', colors: ['#2b0a2e', '#FF5FA2', '#FFD23F', '#FFF0F7'], font: 'Monoton', quote: 'Stand on one leg. Dance with the other.',
     art: { files: ['fabio0'], pfp: 'fabio-pfp' }, song: song('fabio') },
   { id: 'drazzy', name: 'Drazzy the Rockstar Dragon', world: 'Firmament Caves', genre: 'Brostep, Metalstep, Electronicore', colors: ['#120404', '#E0201B', '#19D3FF', '#F5F5F5'], font: 'Metal Mania', quote: 'Turn it up until the sky cracks.',

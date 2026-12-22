@@ -9,12 +9,15 @@ import { Gfx, Tunnel } from './effects.js';
 import { Highway } from './highway.js';
 import { Stage, Hub } from './stage.js';
 import { UI, h } from './ui.js';
+import { Lesson, LESSON_BPM } from './lesson.js';
 
 /* ---------- saved data ---------- */
 const KEY = 'gd.save.v1';
 const store = {
-  data: { settings: {}, best: {}, finished: [], last: { id: 'guac', diff: 'medium' } },
-  load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) Object.assign(this.data, d); } catch { /* private mode or damaged data: start fresh */ } },
+  data: { settings: {}, best: {}, finished: [], last: { id: 'guac', diff: 'medium' }, taught: false },
+  load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d) Object.assign(this.data, d); this.tidy(); } catch { /* private mode or damaged data: start fresh */ } },
+  // earlier versions saved runs with no points at all and counted them as finished
+  tidy() { const D = this.data; for (const id of Object.keys(D.best)) { let cut = false; for (const k of Object.keys(D.best[id])) if (!(D.best[id][k].score > 0)) { delete D.best[id][k]; cut = true; } if (!Object.keys(D.best[id]).length) { delete D.best[id]; if (cut) D.finished = D.finished.filter((x) => x !== id); } } },
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.data)); } catch { /* storage unavailable */ } },
   best(id, d) { return this.data.best[id]?.[d]; }, get finished() { return this.data.finished; },
   wipe() { this.data.best = {}; this.data.finished = []; this.save(); },
@@ -25,7 +28,7 @@ const settings = store.data.settings = { speed: 1, noFail: false, strum: false, 
 const params = new URLSearchParams(location.search), AUTO = params.has('autoplay');   // ?autoplay plays itself, scores are not saved
 const LEAD_IN = 3, COUNT = 0.7;
 const audio = new AudioEngine(settings), input = new Input(settings), gfx = new Gfx(document.getElementById('gl'), settings);
-let state = 'boot', hub, tunnel, highway, stage = null, sess = null, song = null, ch = byId(store.data.last.id) || CHARACTERS[0], diff = store.data.last.diff, fly = 0, flyTo = 0, tunnelFade = 0, abort = null, pausedAt = 0, countEnd = -1, kickI = 0, endAt = 0, cal = null, token = 0, touchSeen = matchMedia('(pointer: coarse)').matches;
+let state = 'boot', hub, tunnel, highway, stage = null, sess = null, song = null, ch = byId(store.data.last.id) || CHARACTERS[0], diff = store.data.last.diff, fly = 0, flyTo = 0, tunnelFade = 0, abort = null, pausedAt = 0, countEnd = -1, kickI = 0, endAt = 0, cal = null, lesson = null, nextSong = null, token = 0, touchSeen = matchMedia('(pointer: coarse)').matches;
 const unlocked = () => settings.unlockAll || store.finished.filter((x) => x !== 'strings').length >= BOSS_UNLOCK;
 const usePads = () => (settings.pads === 'auto' ? touchSeen : settings.pads === 'on');
 const inPlay = () => state === 'play' || state === 'count';
@@ -37,10 +40,13 @@ const act = {
   step(k) { const i = CHARACTERS.indexOf(ch); act.select(CHARACTERS[(i + k + CHARACTERS.length) % CHARACTERS.length].id); },
   stepDiff(k) { act.difficulty(DIFFS[Math.max(0, Math.min(3, DIFFS.indexOf(diff) + k))]); },
   difficulty(d) { if (d === diff) return; diff = d; audio.play('move', 0.3); showHub(); },
-  play() { if (state === 'hub' && (!ch.boss || unlocked())) enterWorld(); },
+  play() { if (state !== 'hub' || (ch.boss && !unlocked())) return; if (!AUTO && !store.data.taught && !store.finished.length && !Object.keys(store.data.best).length) { audio.play('move', 0.3); ui.intro(true); } else enterWorld(); },
+  introYes() { ui.intro(false); enterWorld(true); }, introNo() { taught(); ui.intro(false); enterWorld(); }, introClose() { ui.intro(false); audio.play('back', 0.3); },
+  learn() { closeSettings(); if (state !== 'hub') return; if (ch.boss && !unlocked()) { ch = byId('guac'); showHub(); } enterWorld(true); },
+  toSong() { taught(); song = nextSong; audio.play('ok', 0.4); startSong(); }, relearn() { audio.play('ok', 0.4); startLesson(); },
   cancelLoad() { if (state !== 'loading') return; token++; warm = null; abort?.abort(); dropStage(); goHub(); },
   pause() { if (inPlay()) pause(); }, resume() { if (state === 'paused') resume(); },
-  retry() { audio.play('ok', 0.4); startSong(); }, noFailRetry() { settings.noFail = true; store.save(); startSong(); },
+  retry() { audio.play('ok', 0.4); if (lesson) startLesson(); else startSong(); }, noFailRetry() { settings.noFail = true; store.save(); startSong(); },
   quit() { audio.play('back', 0.4); audio.stopTrack(); dropStage(); goHub(); },
   special(ms) { if (inPlay()) { void ms; sess.special(); } },
   settings() { openSettings(); }, closeTop() { if (cal) closeCal(); else closeSettings(); }, capturing: () => !!input.capture,
@@ -63,33 +69,50 @@ async function labelTrack(c) {   // say "Demo track" only when there really is n
 }
 function openSettings() {
   const from = state, inGame = state === 'paused'; if (!['hub', 'paused'].includes(state)) return; audio.play('move', 0.3);
-  ui.settings(settings, { inGame, input, onClose: () => closeSettings(), onCalibrate: () => openCal(), onChange: (k) => { store.save(); if (/Vol/.test(k)) audio.applyVolumes(); if (k === 'quality') { gfx.scaleDown = 1; resize(); } if (k === 'keys') ui.setKeys(settings); if (k === 'pads') resize(); if (k === 'unlockAll' || k === 'wipe') ui.setHub(ch, diff, unlocked()); if (sess) { sess.noFail = settings.noFail; sess.strum = settings.strum; highway.speed = speedFor(); ui.hud.classList.toggle('nofail', settings.noFail); } } });
+  ui.settings(settings, { inGame, input, onClose: () => closeSettings(), onCalibrate: () => openCal(), onChange: (k) => { store.save(); if (/Vol/.test(k)) audio.applyVolumes(); if (k === 'quality') { gfx.scaleDown = 1; resize(); } if (k === 'keys') ui.setKeys(settings); if (k === 'pads') resize(); if (k === 'unlockAll' || k === 'wipe') ui.setHub(ch, diff, unlocked()); if (sess) { sess.noFail = settings.noFail || !!lesson; sess.strum = settings.strum; highway.speed = speedFor(); ui.hud.classList.toggle('nofail', settings.noFail); } } });
   settingsFrom = from; ui.show('settings', true);
 }
 let settingsFrom = 'hub'; function closeSettings() { input.capture = null; ui.show('settings', false); audio.play('back', 0.3); if (settingsFrom === 'hub') showHub(); }
 
 /* ---------- entering a world ---------- */
-const speedFor = () => ({ easy: 9.5, medium: 11, hard: 13, expert: 14.5 }[diff] * settings.speed);
+const speedFor = () => ({ easy: 9.5, medium: 11, hard: 13, expert: 14.5 }[lesson ? 'easy' : diff] * settings.speed);
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
-function dropStage() { sess = null; if (stage) { stage.dispose(); stage = null; gfx.disposeComposer(); gfx.renderer.renderLists.dispose(); } }
-async function enterWorld() {
+function dropStage() { sess = null; lesson = null; nextSong = null; if (stage) { stage.dispose(); stage = null; gfx.disposeComposer(); gfx.renderer.renderLists.dispose(); } }
+async function enterWorld(teach = false) {
   const my = ++token, me = ch; state = 'loading'; abort = new AbortController(); audio.stopAmbience(); audio.play('portal', 0.5); flyTo = 1; tunnel.colors(me.colors); tunnel.u.uP.value = 0; prog = 0; ui.setLoading(me); ui.only();
   clearTimeout(warmTimer); const w = prepare(me), track = w.job; abort = w.ctl; w.on = (p, m) => { if (my === token) { prog = p; ui.progress(p, m); } }; w.on(w.p, w.m);
   await wait(settings.reduced ? 300 : 1350); if (my !== token) return; ui.show('loading', true); tunnelFade = 1; await wait(60);
   try {
     const s = new Stage(gfx, me); await s.load(); if (my !== token) { s.dispose(); return; } stage = s;
     song = await track; warm = null; if (my !== token) return; stage.update(0.016, idle()); gfx.renderer.compile(stage.scene, stage.camera); gfx.renderer.compile(highway.scene, highway.camera);
-    await document.fonts.ready; await wait(120); if (my !== token) return; startSong(); audio.play('boom', 0.35);
+    await document.fonts.ready; await wait(120); if (my !== token) return; nextSong = song; if (teach) startLesson(); else startSong(); audio.play('boom', 0.35);
   } catch (e) { if (my !== token || e.name === 'AbortError') return; console.error(e); state = 'error'; audio.stopTrack(); dropStage(); ui.errMsg.textContent = `This world did not load: ${e.message}`; ui.only('error'); ui.focus('error'); }
 }
 let prog = 0; const idle = () => ({ t: 0, beat: 0, kick: 0, f: audio.f, power: false, energy: 0.2, combo: 0, laneX: 0, reduced: settings.reduced, touch: usePads(), live: 0 });
 
 /* ---------- playing ---------- */
 function startSong() {
+  lesson = null;
   const c = song.chart, notes = prepareNotes(c.difficulties[diff], c, song.start, song.end), lanes = Math.max(DIFF_LANES[diff], ...notes.map((n) => n.lane + 1));
   sess = new Session({ notes, bpm: c.bpm, difficulty: diff, noFail: settings.noFail, strum: settings.strum, grabs: ch.boss ? planGrabs(notes, song.start, song.end, lanes) : [], on: onEvent });
-  highway.setup(ch.colors, notes, { bpm: c.bpm, offset: c.offset, lanes, speed: speedFor() }); kickI = 0; endAt = 0; stage.perf.pose = 0; stage.perf.slump = 0; stage.perf.lastBar = -1; if (stage.perf.cur) stage.perf.show(0);
-  ui.setHud(ch, song, diff, settings); ui.only('hud'); resize(); input.releaseAll(); input.enabled = true; state = 'play'; countEnd = -1; tunnelFade = 0; ui.count(0); audio.start(song, song.start - LEAD_IN, 0.12); if (AUTO) bot.reset(); document.activeElement?.blur();
+  begin(notes, lanes);
+}
+function begin(notes, lanes) {
+  const c = song.chart; highway.setup(ch.colors, notes, { bpm: c.bpm, offset: c.offset, lanes, speed: speedFor() }); kickI = 0; endAt = 0; stage.perf.pose = 0; stage.perf.slump = 0; stage.perf.lastBar = -1; if (stage.perf.cur) stage.perf.show(0);
+  ui.setHud(ch, song, diff, settings); ui.only('hud'); resize(); input.releaseAll(); input.enabled = true; state = 'play'; countEnd = -1; tunnelFade = 0; ui.count(0); audio.start(song, lesson ? 0 : song.start - LEAD_IN, 0.12); if (AUTO) bot.reset(); document.activeElement?.blur();
+}
+/* ---------- tutorial ---------- */
+function taught() { store.data.taught = true; store.save(); }
+function startLesson() {
+  const lanes = DIFF_LANES[diff], notes = []; song = audio.lessonSong(LESSON_BPM);
+  sess = new Session({ notes, bpm: LESSON_BPM, difficulty: 'easy', noFail: true, strum: settings.strum, on: onEvent });
+  lesson = new Lesson({ sess, lanes, lead: 24 / (9.5 * settings.speed), on: onLesson }); ui.coach(null); begin(notes, lanes);
+}
+function onLesson(type, step, i) {
+  const tip = () => ui.coach(step, { i, n: lesson.steps.length, lanes: highway.lanes, settings, touch: usePads(), again: type === 'again' });
+  if (type === 'step' || type === 'again') { tip(); if (type === 'again') audio.play('back', 0.3); }
+  else if (type === 'pass') { ui.callout(['Nice', 'Great', 'You got it'][i % 3], 'gold'); if (step.notes) audio.play('ok', 0.35); }
+  else if (type === 'done') { state = 'results'; taught(); lesson = null; input.enabled = false; input.releaseAll(); audio.stopTrack(); stage.perf.finale(true); audio.play('ready', 0.5); ui.only('ready'); ui.focus('ready'); }
 }
 const judgeTime = (ms) => audio.songTime(ms) - settings.audioOffset / 1000;
 function pause() { if (!inPlay()) return; const t = judgeTime(performance.now()) + settings.audioOffset / 1000; pausedAt = state === 'count' ? pausedAt : t; state = 'paused'; input.enabled = false; input.releaseAll(); audio.stopTrack(); ui.count(0); ui.show('pause', true); ui.focus('pause'); }
@@ -100,7 +123,7 @@ function muteBefore() { for (let i = 0; i < 3; i++) audio.play('tick', 0.45, aud
 function onEvent(type, a, b, c) {
   const red = settings.reduced;
   switch (type) {
-    case 'hit': highway.hit(a.lane, b, a.star, red); ui.judge(b, c); audio.hitMusic(); stage.perf.react(sess.groups[a.group].length > 1 ? 'big' : 'hit'); laneX = a.lane - 2; break;
+    case 'hit': highway.hit(a.lane, b, a.star, red); ui.judge(b, c); audio.hitMusic(); if (lesson) audio.play('note', 0.5, 0, 2 ** ([0, 3, 5, 7, 10][a.lane] / 12)); stage.perf.react(sess.groups[a.group].length > 1 ? 'big' : 'hit'); laneX = a.lane - 2; break;
     case 'miss': ui.judge('miss'); if (performance.now() - lastMiss > 90) { audio.play('miss', 0.42); lastMiss = performance.now(); } audio.missMusic(); stage.perf.react('miss'); break;
     case 'stray': audio.play('miss', 0.22); break;
     case 'combo': ui.callout(a >= 50 ? `${a} combo` : `${a} combo, x${sess.comboMult}`); break;
@@ -120,8 +143,8 @@ let laneX = 0, lastMiss = 0;
 function fail() { state = 'failed'; input.enabled = false; audio.collapse(); stage.perf.finale(false); const my = token, s = sess; const p = Math.round(100 * Math.max(0, (s.t - song.start) / (song.end - song.start))); setTimeout(() => { if (my !== token || state !== 'failed' || sess !== s) return; audio.stopTrack(); ui.failMsg.textContent = `You made it ${p}% of the way through ${ch.world}.`; ui.show('fail', true); ui.focus('fail'); }, 1500); }
 function finish() {
   state = 'results'; input.enabled = false; input.releaseAll(); audio.stopTrack(); const r = sess.result(), prev = store.best(ch.id, diff); let boss = false; stage.perf.finale(true); audio.play('ok', 0.5);
-  if (!AUTO) { const was = unlocked(); if (!store.finished.includes(ch.id)) store.finished.push(ch.id); boss = !was && unlocked(); if (!prev || r.score > prev.score) (store.data.best[ch.id] ??= {})[diff] = { score: r.score, stars: r.stars, acc: r.accuracy, combo: r.maxCombo, fc: r.fullCombo }; store.save(); }
-  ui.results(ch, song, diff, r, prev, boss); ui.only('results'); ui.focus('results');
+  if (!AUTO) { const was = unlocked(); if (r.cleared && !store.finished.includes(ch.id)) store.finished.push(ch.id); boss = !was && unlocked(); if (r.score > (prev?.score ?? 0)) (store.data.best[ch.id] ??= {})[diff] = { score: r.score, stars: r.stars, acc: r.accuracy, combo: r.maxCombo, fc: r.fullCombo }; store.save(); }
+  ui.results(ch, song, diff, r, prev, boss, !unlocked()); ui.only('results'); ui.focus('results');
 }
 
 input.bind({
@@ -167,7 +190,8 @@ function frame(ts) {
   const run = audio.track && inPlay(), t = run ? judgeTime(ts) : sess.t > -1e8 ? sess.t : song.start, tv = t + settings.visualOffset / 1000, bpm = song.chart.bpm, beat = (tv - song.chart.offset) * bpm / 60;
   if (run) {
     if (state === 'count') { const left = countEnd - t; ui.count(left > 0 ? Math.min(3, Math.ceil(left / COUNT)) : 0); if (left <= 0) { state = 'play'; ui.count(0); } }
-    if (state === 'play') { if (AUTO) bot.step(t); sess.update(t); }
+    if (state === 'play') { if (AUTO) bot.step(t); sess.update(t); lesson?.update(t); }
+    if (state !== 'play' && state !== 'count') return;   // the tutorial just ended
     if (state === 'play' && t > song.end + 0.3 && !endAt) endAt = ts; if (state === 'play' && endAt && ts - endAt > 500) { finish(); return; }
   }
   // kick pulse: the composed kicks for demo tracks, the beat plus detected bass hits for MP3s
@@ -196,4 +220,4 @@ gfx.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if 
 })().catch((e) => { console.error(e); ui.startBtn.textContent = 'This browser cannot run WebGL 2'; });
 
 // Read-only handle for testing from the console.
-window.__game = { get state() { return state; }, get sess() { return sess; }, get song() { return song; }, get stage() { return stage; }, audio, gfx, input, settings, store, act, _cal: () => cal, get highway() { return highway; }, get hub() { return hub; } };
+window.__game = { get state() { return state; }, get sess() { return sess; }, get song() { return song; }, get stage() { return stage; }, audio, gfx, input, settings, store, act, _cal: () => cal, get highway() { return highway; }, get hub() { return hub; }, get lesson() { return lesson; } };

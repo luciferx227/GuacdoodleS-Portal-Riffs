@@ -53,6 +53,7 @@ export class AudioEngine {
       move: B(Y.pluck(76, 0.08, { damp: 0.4, dec: 0.98, r: 0.1 })), ok: B(Y.fmv(79, 0.25, { ratio: 3.5, idx: 1.6, id: 0.1, dec: 0.4 })), back: B(Y.pluck(64, 0.08, { damp: 0.5, dec: 0.97, r: 0.1 })),
       power: B(Y.va(60, 0.9, { voices: 5, det: 18, cut: 500, fe: 4, fa: 0.5, fd: 0.4, glide: -24, gt: 0.25, r: 0.4 })), ready: B(Y.fmv(88, 0.5, { ratio: 2, idx: 1.2, id: 0.2, dec: 0.5, add: 0.3 })),
       portal: B(Y.riser(1.8, { m: 40, up: 30, tone: 0.3 })), boom: B(Y.impact({ len: 1.8 })), snap: B(Y.pluck(57, 0.4, { damp: 0.2, dec: 0.995, bright: 1, r: 0.3, drv: 2 })),
+      note: B(Y.pluck(69, 0.35, { damp: 0.3, dec: 0.994, r: 0.2 })),
       grab: B(Y.growl(38, 0.7, { A: 'u', B: 'i', shape: 'up', drv: 5 })), tap: B(Y.pluck(50, 0.08, { damp: 0.3, dec: 0.97, bright: 1, r: 0.08 })),
     };
     this.missN = 0;
@@ -112,7 +113,7 @@ export class AudioEngine {
   // Song second `from` plays `delay` seconds from now. Read the position with songTime().
   start(song, from, delay = 0.1) {
     this.stopTrack(); const c = this.ctx, at = c.currentTime + delay;
-    const mk = (b) => { if (!b) return null; const s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.connect(g).connect(this.fade); const off = Math.max(0, from); if (off < b.duration) s.start(at + Math.max(0, -from), off); return { s, g }; };
+    const mk = (b) => { if (!b) return null; const s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.connect(g).connect(this.fade); s.loop = !!song.loop; const off = song.loop ? Math.max(0, from) % b.duration : Math.max(0, from); if (off < b.duration) s.start(at + Math.max(0, -from), off); return { s, g }; };
     this.track = { song, zero: at - from, back: mk(song.backing), lead: mk(song.lead) }; this.leadMuted = false;
     const f = this.fade.gain; f.cancelScheduledValues(0); f.setValueAtTime(1, c.currentTime);
     if (from > song.start + 0.05) { f.setValueAtTime(0.0001, at); f.linearRampToValueAtTime(1, at + 0.08); }
@@ -122,6 +123,17 @@ export class AudioEngine {
   }
   stopTrack() { const t = this.track; if (!t) return; for (const x of [t.back, t.lead]) if (x) { try { x.s.stop(); } catch { /* never started */ } x.s.disconnect(); x.g.disconnect(); } this.track = null; }
   // Song position being HEARD at a performance timestamp (ms).
+  // Backing for the tutorial: a two-bar groove that loops without a seam.
+  lessonSong(bpm) {
+    if (!this.lessonBuf) {
+      Y.setSampleRate(this.ctx.sampleRate); const sr = this.ctx.sampleRate, beat = 60 / bpm, n = Math.round(beat * 8 * sr), out = new Float32Array(n);
+      const put = (d, b, v) => { const x = Array.isArray(d) ? d[0] : d, o = Math.round(b * beat * sr); for (let i = 0; i < x.length; i++) out[(o + i) % n] += x[i] * v; };
+      const K = Y.kick(), C = Y.clap(), H = Y.hat(), bass = [45, 45, 48, 45, 41, 41, 43, 43];
+      for (let b = 0; b < 8; b++) { put(b % 2 ? C : K, b, b % 2 ? 0.4 : 0.85); put(H, b + 0.5, 0.22); put(Y.pluck(bass[b], beat * 0.8, { damp: 0.5, dec: 0.995, r: 0.05 }), b, 0.4); }
+      put(K, 5.5, 0.6); let p = 0; for (const x of out) p = Math.max(p, Math.abs(x)); for (let i = 0; i < n; i++) out[i] *= 0.5 / p; this.lessonBuf = this.buf(out);
+    }
+    return { title: 'How to play', artist: null, lesson: true, loop: true, backing: this.lessonBuf, lead: null, chart: { bpm, offset: 0 }, start: 0, end: 1e9, fadeIn: 0, fadeOut: 0, kicks: null, sections: [] };
+  }
   songTime(perfMs = performance.now()) { return this.track ? this.clock.at(perfMs) - this.track.zero - this.latency : 0; }
 
   // Miss feedback: demo tracks lose only the lead; MP3s dip and muffle for a moment.

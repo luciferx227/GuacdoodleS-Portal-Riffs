@@ -25,6 +25,10 @@ Then open <http://localhost:8000>. The chart editor is at <http://localhost:8000
 
 All keys and gamepad buttons can be changed in Settings. Guitar controllers that the browser reports as gamepads use green, red, yellow, blue and orange for the five lanes.
 
+The first time someone presses Play, the game offers a short tutorial. It is also in Settings as **How to play**.
+
+With No Fail on, a song counts as finished, earns stars and helps unlock the boss only if at least half the notes were hit or the vibe never ran out.
+
 Playing on Bluetooth headphones? Open Settings and choose **Calibrate by tapping**.
 
 ## Add a real song
@@ -82,6 +86,8 @@ Chart format, with times in seconds and lanes from 0 to 4:
 
 Every later push to `main` updates the site.
 
+The picture and text shown when someone shares the link are in the `og:` lines of `index.html` and in `assets/share.jpg`. They contain the full site address and the game's name, so update them if either changes.
+
 ## Where things are
 
 | Path | Contents |
@@ -90,6 +96,7 @@ Every later push to `main` updates the site.
 | `js/characters.js` | Characters, palettes, art and song settings |
 | `js/songs.js`, `js/synth.js`, `js/render.js` | Demo tracks, instruments and the mixer |
 | `js/audio.js`, `js/scoring.js`, `js/input.js` | Playback and clock, judging, controls |
+| `js/lesson.js` | The tutorial's steps |
 | `js/chart.js` | Beat detection and chart generation |
 | `js/highway.js`, `js/stage.js`, `js/worlds.js`, `js/effects.js` | Everything drawn in 3D |
 | `js/ui.js`, `js/main.js` | Menus, HUD and game flow |
