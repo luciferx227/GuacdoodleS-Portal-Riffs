@@ -33,14 +33,14 @@ Playing on Bluetooth headphones? Open Settings and choose **Calibrate by tapping
 
 ## Add a real song
 
-A character is locked and marked "Coming soon" until their song is added. To add one:
+Characters without a song of their own play Tobias's. `SHARED_SONG` in `js/characters.js` sets whose song is shared; set it to `null` to lock those characters and mark them "Coming soon" instead. To give a character their own song:
 
 1. Name your MP3 after the character's id and put it in `assets/songs`, for example `assets/songs/guac.mp3`. A file with that name is already there. It is empty, and you should overwrite it.
-2. Reload the game. The character is now open. The game finds the tempo and writes a chart the first time you play the song.
+2. Reload the game. The character now plays it. The game finds the tempo and writes a chart the first time you play the song.
 
 The ids are `guac`, `bodhi`, `gastamon`, `tobias`, `lionel`, `fabio`, `drazzy`, `braxton`, `jaylien`, `weston`, `regiogie`, `gandolph` and `strings`.
 
-Dr. String Fingers opens as soon as he has a song. Once five other characters have songs too, players must finish five of them to unlock him.
+Dr. String Fingers is open for now. Once five other characters have songs of their own, players must finish five of them to unlock him.
 
 The empty MP3 and `{}` chart files are placeholders. They mean "no song here yet" and stop the browser reporting missing files.
 

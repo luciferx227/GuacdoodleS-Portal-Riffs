@@ -37,4 +37,6 @@ export const CHARACTERS = [
   { id: 'strings', name: 'Dr. String Fingers', world: 'Location Unknown', genre: 'Horrorstep, Spooky Riddim', colors: ['#050505', '#E10600', '#8a8a8a', '#E9E4DA'], font: 'Pirata One', quote: 'Dance, little doodles. Dance.', boss: true,
     art: { files: ['strings0'], crop: ['strings0', 0.0, 0.0, 0.62], float: true, scale: 1.14 }, song: song('strings', { title: 'String Fingers Theme (WIP)', bpm: 145, offset: 0 }) },
 ];
+// Characters without an MP3 of their own play this character's song. null locks them instead.
+export const SHARED_SONG = 'tobias';
 export const byId = (id) => CHARACTERS.find((c) => c.id === id);

@@ -1,6 +1,6 @@
 // Game flow: title, hub, loading tunnel, play, pause, results. One rAF loop drives everything.
 import { BOSS_UNLOCK } from './config.js';
-import { CHARACTERS, byId } from './characters.js';
+import { CHARACTERS, SHARED_SONG, byId } from './characters.js';
 import { AudioEngine, hasSong } from './audio.js';
 import { Input, DEFAULT_KEYS, DEFAULT_PAD, keyLabel } from './input.js';
 import { Session, prepareNotes, planGrabs } from './scoring.js';
@@ -29,8 +29,8 @@ const params = new URLSearchParams(location.search), AUTO = params.has('autoplay
 const LEAD_IN = 3, COUNT = 0.7;
 const audio = new AudioEngine(settings), input = new Input(settings), gfx = new Gfx(document.getElementById('gl'), settings);
 let state = 'boot', hub, tunnel, highway, stage = null, sess = null, song = null, ch = byId(store.data.last.id) || CHARACTERS[0], diff = store.data.last.diff, fly = 0, flyTo = 0, tunnelFade = 0, abort = null, pausedAt = 0, countEnd = -1, kickI = 0, endAt = 0, cal = null, lesson = null, nextSong = null, token = 0, touchSeen = matchMedia('(pointer: coarse)').matches;
-// A character without an MP3 is locked. The boss also has to be earned, but only once there are enough other songs to earn him with.
-const music = new Set(), bossGate = () => [...music].filter((id) => id !== 'strings').length >= BOSS_UNLOCK;
+// A character with no song to play is locked. The boss also has to be earned, but only once enough others have songs of their own.
+const own = new Set(), music = new Set(), bossGate = () => [...own].filter((id) => id !== 'strings').length >= BOSS_UNLOCK;
 const lockOf = (c) => (!music.has(c.id) ? 'music' : c.boss && !unlocked() ? 'boss' : null);
 const unlocked = () => settings.unlockAll || !bossGate() || store.finished.filter((x) => x !== 'strings').length >= BOSS_UNLOCK;
 const usePads = () => (settings.pads === 'auto' ? touchSeen : settings.pads === 'on');
@@ -215,7 +215,7 @@ gfx.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if 
 (async () => {
   ui.theme(ch); ui.only('title'); ui.startBtn.disabled = true; ui.startBtn.textContent = 'Loading';
   hub = new Hub(gfx); tunnel = new Tunnel(hub.shared); highway = new Highway(gfx);
-  await Promise.all([hub.load(), highway.init(), ...CHARACTERS.map(async (c) => { if (await hasSong(c.song.file)) music.add(c.id); })]); if (lockOf(ch)) { ch = firstOpen(); ui.theme(ch); } resize(); hub.setCharacter(ch, true); hub.update(0.016, {}); gfx.renderer.compile(hub.scene, hub.camera);
+  await Promise.all([hub.load(), highway.init(), ...CHARACTERS.map(async (c) => { if (await hasSong(c.song.file)) own.add(c.id); })]); for (const c of CHARACTERS) { if (!own.has(c.id) && own.has(SHARED_SONG)) c.song = byId(SHARED_SONG).song; if (own.has(c.id) || own.has(SHARED_SONG)) music.add(c.id); } if (lockOf(ch)) { ch = firstOpen(); ui.theme(ch); } resize(); hub.setCharacter(ch, true); hub.update(0.016, {}); gfx.renderer.compile(hub.scene, hub.camera);
   state = 'title'; ui.startBtn.disabled = false; ui.startBtn.textContent = 'Start'; ui.startBtn.focus({ preventScroll: true }); requestAnimationFrame(frame);
 })().catch((e) => { console.error(e); ui.startBtn.textContent = 'This browser cannot run WebGL 2'; });
 
