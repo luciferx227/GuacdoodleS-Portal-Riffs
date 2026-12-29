@@ -74,13 +74,13 @@ export class UI {
   }
 
   /* ---------- hub ---------- */
-  setHub(ch, diff, unlocked) {
-    const H = this.hub, S = this.store, locked = ch.boss && !unlocked, b = S.best(ch.id, diff);
-    this.cards.forEach((c) => { const on = c.dataset.id === ch.id, boss = c.dataset.id === 'strings'; c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); c.classList.toggle('locked', boss && !unlocked); c.classList.toggle('done', S.finished.includes(c.dataset.id)); if (on) { const r = this.rail, x = c.offsetLeft - (r.clientWidth - c.offsetWidth) / 2; r.scrollTo({ left: x, behavior: 'smooth' }); } });
+  setHub(ch, diff, lockOf) {   // lockOf(character) is null, 'music' (no song yet) or 'boss'
+    const H = this.hub, S = this.store, locked = lockOf(ch), b = S.best(ch.id, diff);
+    this.cards.forEach((c) => { const on = c.dataset.id === ch.id, who = CHARACTERS.find((x) => x.id === c.dataset.id), lock = lockOf(who); c.classList.toggle('on', on); c.setAttribute('aria-pressed', on); c.classList.toggle('locked', !!lock); c.setAttribute('aria-label', `${who.name}, ${who.world}${lock === 'music' ? ', coming soon' : lock ? ', locked' : ''}`); c.classList.toggle('done', S.finished.includes(c.dataset.id)); if (on) { const r = this.rail, x = c.offsetLeft - (r.clientWidth - c.offsetWidth) / 2; r.scrollTo({ left: x, behavior: 'smooth' }); } });
     if (this.hubId !== ch.id) { this.hubId = ch.id; H.pic.replaceChildren(portrait(ch)); H.name.textContent = ch.name; H.name.style.cssText = fontOf(ch); H.world.textContent = ch.world; H.genre.textContent = ch.genre; H.quote.textContent = `“${ch.quote}”`; const i = this.screens.hub.querySelector('.info'); i.classList.remove('swap'); void i.offsetWidth; i.classList.add('swap'); }
     H.diffs.forEach((x) => { const on = x.dataset.d === diff; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
-    H.best.replaceChildren(...(locked ? [h('span', {}, `Finish any ${BOSS_UNLOCK} songs to unlock. ${Math.min(BOSS_UNLOCK, S.finished.length)} of ${BOSS_UNLOCK} done.`)] : b ? [starRow(b.stars), h('b', {}, fmt(b.score)), h('span', {}, `${pct(b.acc)}${b.fc ? ', full combo' : ''}`)] : [h('span', {}, `No score on ${DIFF_NAMES[diff]} yet`)]));
-    H.play.disabled = locked; H.play.textContent = locked ? 'Locked' : 'Play';
+    H.best.replaceChildren(...(locked === 'music' ? [h('span', {}, 'This song is still being made.')] : locked ? [h('span', {}, `Finish any ${BOSS_UNLOCK} songs to unlock. ${Math.min(BOSS_UNLOCK, S.finished.length)} of ${BOSS_UNLOCK} done.`)] : b ? [starRow(b.stars), h('b', {}, fmt(b.score)), h('span', {}, `${pct(b.acc)}${b.fc ? ', full combo' : ''}`)] : [h('span', {}, `No score on ${DIFF_NAMES[diff]} yet`)]));
+    H.play.disabled = !!locked; H.play.textContent = locked === 'music' ? 'Coming soon' : locked ? 'Locked' : 'Play';
   }
   setTrackLabel(t) { this.hub.track.textContent = t; }
 
@@ -144,7 +144,7 @@ export class UI {
   }
 
   /* ---------- settings ---------- */
-  settings(s, { inGame, onChange, onClose, onCalibrate, input }) {
+  settings(s, { inGame, onChange, onClose, onCalibrate, input, bossGate }) {
     const upd = (k, v) => { s[k] = v; onChange(k); }, sec = (t, ...k) => h('section', {}, h('h3', {}, t), ...k), row = (label, ctl, note) => h('label', { class: 'set' }, h('span', {}, label, note ? h('small', {}, note) : null), ctl);
     const toggle = (k, label, note) => row(label, h('input', { type: 'checkbox', role: 'switch', checked: s[k], onchange: (e) => upd(k, e.target.checked) }), note);
     const range = (k, label, min, max, step, f, note) => { const o = h('output', {}, f(s[k])); return row(label, h('span', { class: 'rng' }, h('input', { type: 'range', min, max, step, value: s[k], oninput: (e) => { upd(k, +e.target.value); o.textContent = f(+e.target.value); } }), o), note); };
@@ -154,7 +154,7 @@ export class UI {
       const line = (kind, set) => h('div', { class: 'kline' }, LANES.map((_, i) => mk(kind, set, 'lanes', `Lane ${i + 1}`, i)), mk(kind, set, 'special', 'Portal Power'), mk(kind, set, 'strum', 'Strum'), mk(kind, set, 'pause', 'Pause')); keys.replaceChildren(h('p', { class: 'hint' }, 'Select a key, then press the new one.'), line('key', s.keys), h('p', { class: 'hint' }, 'Gamepad. Guitar controllers are detected and mapped to their frets.'), line('pad', s.pad), h('button', { class: 'btn small ghost', onclick: () => { s.keys = structuredClone(DEFAULT_KEYS); s.pad = structuredClone(DEFAULT_PAD); onChange('keys'); drawKeys(); } }, 'Reset controls')); }; drawKeys();
     let armed = false; const wipe = h('button', { class: 'btn small ghost', onclick: () => { if (!armed) { armed = true; wipe.textContent = 'Press again to erase all scores'; } else { this.store.wipe(); wipe.textContent = 'Scores erased'; wipe.disabled = true; onChange('wipe'); } } }, 'Erase scores'), learn = inGame ? null : h('button', { class: 'btn small', onclick: () => this.act.learn() }, 'How to play');
     this.setBox.replaceChildren(h('div', { class: 'shead' }, h('h2', {}, 'Settings'), h('button', { class: 'btn', onclick: () => { input.capture = null; onClose(); } }, 'Done')), h('div', { class: 'scroll' },
-      sec('Play', learn, range('speed', 'Note speed', 0.5, 2, 0.05, (v) => `${v.toFixed(2)}x`), toggle('noFail', 'No Fail', 'The song keeps going when the vibe runs out.'), toggle('strum', 'Strum mode', `Hold lanes and strum with ${keyLabel(s.keys.strum)}.`), pick('pads', 'Touch pads', [['auto', 'Automatic'], ['on', 'Always'], ['off', 'Never']]), toggle('haptics', 'Vibrate on touch'), toggle('unlockAll', 'Unlock everything', 'Opens the boss without finishing five songs.')),
+      sec('Play', learn, range('speed', 'Note speed', 0.5, 2, 0.05, (v) => `${v.toFixed(2)}x`), toggle('noFail', 'No Fail', 'The song keeps going when the vibe runs out.'), toggle('strum', 'Strum mode', `Hold lanes and strum with ${keyLabel(s.keys.strum)}.`), pick('pads', 'Touch pads', [['auto', 'Automatic'], ['on', 'Always'], ['off', 'Never']]), toggle('haptics', 'Vibrate on touch'), bossGate ? toggle('unlockAll', 'Unlock the boss', 'Opens the boss without finishing five songs.') : null),
       sec('Sound and timing', range('musicVol', 'Music', 0, 1, 0.01, (v) => `${Math.round(v * 100)}%`), range('sfxVol', 'Effects', 0, 1, 0.01, (v) => `${Math.round(v * 100)}%`), range('audioOffset', 'Audio offset', -200, 500, 1, ms, 'Raise this if you hear the music late, as with Bluetooth.'), range('visualOffset', 'Visual offset', -200, 200, 1, ms, 'Raise this if notes reach the line late.'), inGame ? null : h('button', { class: 'btn small', onclick: onCalibrate }, 'Calibrate by tapping')),
       sec('Picture', pick('quality', 'Quality', [['auto', 'Automatic'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]), toggle('reduced', 'Reduced motion and flashing')), sec('Controls', keys), sec('More', h('div', { class: 'row' }, inGame ? null : h('a', { class: 'btn small', href: 'editor.html' }, 'Open the chart editor'), inGame ? null : wipe))));
   }

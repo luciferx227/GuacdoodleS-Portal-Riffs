@@ -159,6 +159,8 @@ export class AudioEngine {
 const lowMemory = () => (navigator.deviceMemory && navigator.deviceMemory <= 4) || (matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 820);
 
 // Empty placeholder files count as "no song", so a fresh copy makes no failed requests.
+// Whether a real song is there, without downloading it. The placeholder files are empty.
+export const hasSong = (url) => fetch(url, { method: 'HEAD', cache: 'no-cache' }).then((r) => r.ok && +(r.headers.get('content-length') ?? 1e9) >= 2000).catch(() => false);
 export async function fetchSong(url, signal) {
   try {
     const h = await fetch(url, { method: 'HEAD', cache: 'no-cache', signal }); if (!h.ok) return null;

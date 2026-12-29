@@ -33,12 +33,14 @@ Playing on Bluetooth headphones? Open Settings and choose **Calibrate by tapping
 
 ## Add a real song
 
-The 13 tracks that come with the game are generated in code and labelled "Demo track". To replace one:
+A character is locked and marked "Coming soon" until their song is added. To add one:
 
 1. Name your MP3 after the character's id and put it in `assets/songs`, for example `assets/songs/guac.mp3`. A file with that name is already there. It is empty, and you should overwrite it.
-2. Reload the game. It finds the tempo and writes a chart the first time you play the song.
+2. Reload the game. The character is now open. The game finds the tempo and writes a chart the first time you play the song.
 
 The ids are `guac`, `bodhi`, `gastamon`, `tobias`, `lionel`, `fabio`, `drazzy`, `braxton`, `jaylien`, `weston`, `regiogie`, `gandolph` and `strings`.
+
+Dr. String Fingers opens as soon as he has a song. Once five other characters have songs too, players must finish five of them to unlock him.
 
 The empty MP3 and `{}` chart files are placeholders. They mean "no song here yet" and stop the browser reporting missing files.
 
@@ -94,7 +96,7 @@ The picture and text shown when someone shares the link are in the `og:` lines o
 | --- | --- |
 | `js/config.js` | Game title, hub name, lanes and timing windows |
 | `js/characters.js` | Characters, palettes, art and song settings |
-| `js/songs.js`, `js/synth.js`, `js/render.js` | Demo tracks, instruments and the mixer |
+| `js/songs.js`, `js/synth.js`, `js/render.js` | Generated stand-in tracks (used by the game only if an MP3 cannot be decoded), instruments and the mixer |
 | `js/audio.js`, `js/scoring.js`, `js/input.js` | Playback and clock, judging, controls |
 | `js/lesson.js` | The tutorial's steps |
 | `js/chart.js` | Beat detection and chart generation |

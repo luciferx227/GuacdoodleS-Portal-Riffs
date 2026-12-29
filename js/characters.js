@@ -17,7 +17,7 @@ export const CHARACTERS = [
   { id: 'gastamon', name: 'Gastamon the Rasta Goat', world: 'Canaba Island', genre: 'Reggaestep', colors: ['#1a0f08', '#FFC72C', '#E4002B', '#FFF4D6'], font: 'Shrikhand', quote: 'One love, one riff, one more time.',
     art: { files: ['gastamon0', 'gastamon1', 'gastamon2'], pfp: 'gastamon-pfp', turn: [2, 1] }, song: song('gastamon') },
   { id: 'tobias', name: 'Tobias the Soul Toad', world: 'Poppy Pond', genre: 'Electro Soul, Trip Hop', colors: ['#1b120c', '#C8742E', '#E53935', '#F3E3C8'], font: 'Righteous', quote: 'Every scratch tells a story, baby.',
-    art: { files: ['tobias0', 'tobias1', 'tobias2'], pfp: 'tobias-pfp', turn: [2, 1] }, song: song('tobias') },
+    art: { files: ['tobias0', 'tobias1', 'tobias2'], pfp: 'tobias-pfp', turn: [2, 1] }, song: song('tobias', { title: 'The Way (Guacdoodle Flip)', endTime: 213, bpm: 121, offset: 0 }) },
   { id: 'lionel', name: 'Lionel the Classical Lion', world: 'Goldenmane Kingdom', genre: 'Orchestral Bass', colors: ['#2a0710', '#C9A24B', '#f3d98b', '#FBF3E0'], font: 'Playfair Display', italic: true, quote: 'Fortissimo, darling. Always fortissimo.',
     art: { files: ['lionel0', 'lionel1', 'lionel2', 'lionel3', 'lionel4'], pfp: 'lionel-pfp', turn: [3, 4, 2], alt: [1, 3], h: [1, 1, 0.9, 1, 1] }, song: song('lionel') },
   { id: 'fabio', name: 'Fabio the Funky Flamingo', world: 'The Twisted Grove', genre: 'Disco House, Electro Swing, Moombahton', colors: ['#2b0a2e', '#FF5FA2', '#FFD23F', '#FFF0F7'], font: 'Monoton', quote: 'Stand on one leg. Dance with the other.',
@@ -35,6 +35,6 @@ export const CHARACTERS = [
   { id: 'gandolph', name: 'Gandolph the Moggy Mage', world: 'The Magaia Mountains', genre: 'Experimental Bass, Ritual Bass, Weird Bass', colors: ['#12072b', '#A64DFF', '#7FF6FF', '#F2E9FF'], font: 'Cinzel Decorative', bold: true, quote: "Magic is just curiosity that didn't die.",
     art: { files: ['gandolph0', 'gandolph1'], pfp: 'gandolph-pfp', turn: [1] }, song: song('gandolph') },
   { id: 'strings', name: 'Dr. String Fingers', world: 'Location Unknown', genre: 'Horrorstep, Spooky Riddim', colors: ['#050505', '#E10600', '#8a8a8a', '#E9E4DA'], font: 'Pirata One', quote: 'Dance, little doodles. Dance.', boss: true,
-    art: { files: ['strings0'], crop: ['strings0', 0.0, 0.0, 0.62], float: true, scale: 1.14 }, song: song('strings') },
+    art: { files: ['strings0'], crop: ['strings0', 0.0, 0.0, 0.62], float: true, scale: 1.14 }, song: song('strings', { title: 'String Fingers Theme (WIP)', bpm: 145, offset: 0 }) },
 ];
 export const byId = (id) => CHARACTERS.find((c) => c.id === id);

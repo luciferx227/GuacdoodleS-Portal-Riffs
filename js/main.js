@@ -1,7 +1,7 @@
 // Game flow: title, hub, loading tunnel, play, pause, results. One rAF loop drives everything.
 import { BOSS_UNLOCK } from './config.js';
 import { CHARACTERS, byId } from './characters.js';
-import { AudioEngine } from './audio.js';
+import { AudioEngine, hasSong } from './audio.js';
 import { Input, DEFAULT_KEYS, DEFAULT_PAD, keyLabel } from './input.js';
 import { Session, prepareNotes, planGrabs } from './scoring.js';
 import { DIFFS, DIFF_LANES } from './chart.js';
@@ -29,7 +29,10 @@ const params = new URLSearchParams(location.search), AUTO = params.has('autoplay
 const LEAD_IN = 3, COUNT = 0.7;
 const audio = new AudioEngine(settings), input = new Input(settings), gfx = new Gfx(document.getElementById('gl'), settings);
 let state = 'boot', hub, tunnel, highway, stage = null, sess = null, song = null, ch = byId(store.data.last.id) || CHARACTERS[0], diff = store.data.last.diff, fly = 0, flyTo = 0, tunnelFade = 0, abort = null, pausedAt = 0, countEnd = -1, kickI = 0, endAt = 0, cal = null, lesson = null, nextSong = null, token = 0, touchSeen = matchMedia('(pointer: coarse)').matches;
-const unlocked = () => settings.unlockAll || store.finished.filter((x) => x !== 'strings').length >= BOSS_UNLOCK;
+// A character without an MP3 is locked. The boss also has to be earned, but only once there are enough other songs to earn him with.
+const music = new Set(), bossGate = () => [...music].filter((id) => id !== 'strings').length >= BOSS_UNLOCK;
+const lockOf = (c) => (!music.has(c.id) ? 'music' : c.boss && !unlocked() ? 'boss' : null);
+const unlocked = () => settings.unlockAll || !bossGate() || store.finished.filter((x) => x !== 'strings').length >= BOSS_UNLOCK;
 const usePads = () => (settings.pads === 'auto' ? touchSeen : settings.pads === 'on');
 const inPlay = () => state === 'play' || state === 'count';
 
@@ -40,9 +43,9 @@ const act = {
   step(k) { const i = CHARACTERS.indexOf(ch); act.select(CHARACTERS[(i + k + CHARACTERS.length) % CHARACTERS.length].id); },
   stepDiff(k) { act.difficulty(DIFFS[Math.max(0, Math.min(3, DIFFS.indexOf(diff) + k))]); },
   difficulty(d) { if (d === diff) return; diff = d; audio.play('move', 0.3); showHub(); },
-  play() { if (state !== 'hub' || (ch.boss && !unlocked())) return; if (!AUTO && !store.data.taught && !store.finished.length && !Object.keys(store.data.best).length) { audio.play('move', 0.3); ui.intro(true); } else enterWorld(); },
+  play() { if (state !== 'hub' || lockOf(ch)) return; if (!AUTO && !store.data.taught && !store.finished.length && !Object.keys(store.data.best).length) { audio.play('move', 0.3); ui.intro(true); } else enterWorld(); },
   introYes() { ui.intro(false); enterWorld(true); }, introNo() { taught(); ui.intro(false); enterWorld(); }, introClose() { ui.intro(false); audio.play('back', 0.3); },
-  learn() { closeSettings(); if (state !== 'hub') return; if (ch.boss && !unlocked()) { ch = byId('guac'); showHub(); } enterWorld(true); },
+  learn() { closeSettings(); if (state !== 'hub') return; if (lockOf(ch)) { ch = firstOpen(); showHub(); } enterWorld(true); },
   toSong() { taught(); song = nextSong; audio.play('ok', 0.4); startSong(); }, relearn() { audio.play('ok', 0.4); startLesson(); },
   cancelLoad() { if (state !== 'loading') return; token++; warm = null; abort?.abort(); dropStage(); goHub(); },
   pause() { if (inPlay()) pause(); }, resume() { if (state === 'paused') resume(); },
@@ -54,22 +57,19 @@ const act = {
 const ui = new UI(document.getElementById('ui'), store, act);
 
 /* ---------- screens ---------- */
-const known = new Map();   // character id -> whether a real MP3 is present
+const firstOpen = () => CHARACTERS.find((c) => !lockOf(c)) ?? CHARACTERS[0];
 function goHub() { state = 'hub'; input.enabled = false; flyTo = 0; fly = 0; tunnelFade = 0; ui.only('hub'); showHub(); audio.startAmbience(); }
-function showHub() { ui.theme(ch); ui.setHub(ch, diff, unlocked()); if (!known.has(ch.id)) ui.setTrackLabel(''); hub.setCharacter(ch, true); store.data.last = { id: ch.id, diff }; store.save(); labelTrack(ch); warmSoon(); }
+function showHub() { ui.theme(ch); ui.setHub(ch, diff, lockOf); labelTrack(ch); hub.setCharacter(ch, true); store.data.last = { id: ch.id, diff }; store.save(); warmSoon(); }
 let warm = null;   // audio being prepared for the selected world while the player reads its panel
 function prepare(c) {
   if (warm?.id === c.id) return warm; warm?.ctl.abort(); const w = warm = { id: c.id, ctl: new AbortController(), on: null, p: 0, m: '' };
   w.job = audio.load(c, { signal: w.ctl.signal, onProgress: (p, m) => { w.p = p; w.m = m ?? w.m; w.on?.(w.p, w.m); } }); w.job.catch(() => { if (warm === w) warm = null; }); return w;
 }
-let warmTimer = 0; const warmSoon = () => { clearTimeout(warmTimer); if (warm && warm.id !== ch.id) { warm.ctl.abort(); warm = null; } warmTimer = setTimeout(() => { if (state === 'hub' && !(ch.boss && !unlocked())) prepare(ch); }, 800); };
-async function labelTrack(c) {   // say "Demo track" only when there really is no MP3
-  if (!known.has(c.id)) known.set(c.id, fetch(c.song.file, { method: 'HEAD', cache: 'no-cache' }).then((r) => r.ok && +(r.headers.get('content-length') ?? 1e9) > 2000).catch(() => false));
-  const mp3 = await known.get(c.id); if (ch === c) ui.setTrackLabel(mp3 ? (c.song.title ? `${c.song.title}${c.song.artist ? `, ${c.song.artist}` : ''}` : c.song.file.split('/').pop()) : 'Demo track');
-}
+let warmTimer = 0; const warmSoon = () => { clearTimeout(warmTimer); if (warm && warm.id !== ch.id) { warm.ctl.abort(); warm = null; } warmTimer = setTimeout(() => { if (state === 'hub' && !lockOf(ch)) prepare(ch); }, 800); };
+const labelTrack = (c) => ui.setTrackLabel(!music.has(c.id) ? '' : c.song.title ? `${c.song.title}${c.song.artist ? `, ${c.song.artist}` : ''}` : c.song.file.split('/').pop());
 function openSettings() {
   const from = state, inGame = state === 'paused'; if (!['hub', 'paused'].includes(state)) return; audio.play('move', 0.3);
-  ui.settings(settings, { inGame, input, onClose: () => closeSettings(), onCalibrate: () => openCal(), onChange: (k) => { store.save(); if (/Vol/.test(k)) audio.applyVolumes(); if (k === 'quality') { gfx.scaleDown = 1; resize(); } if (k === 'keys') ui.setKeys(settings); if (k === 'pads') resize(); if (k === 'unlockAll' || k === 'wipe') ui.setHub(ch, diff, unlocked()); if (sess) { sess.noFail = settings.noFail || !!lesson; sess.strum = settings.strum; highway.speed = speedFor(); ui.hud.classList.toggle('nofail', settings.noFail); } } });
+  ui.settings(settings, { inGame, input, bossGate: bossGate(), onClose: () => closeSettings(), onCalibrate: () => openCal(), onChange: (k) => { store.save(); if (/Vol/.test(k)) audio.applyVolumes(); if (k === 'quality') { gfx.scaleDown = 1; resize(); } if (k === 'keys') ui.setKeys(settings); if (k === 'pads') resize(); if (k === 'unlockAll' || k === 'wipe') ui.setHub(ch, diff, lockOf); if (sess) { sess.noFail = settings.noFail || !!lesson; sess.strum = settings.strum; highway.speed = speedFor(); ui.hud.classList.toggle('nofail', settings.noFail); } } });
   settingsFrom = from; ui.show('settings', true);
 }
 let settingsFrom = 'hub'; function closeSettings() { input.capture = null; ui.show('settings', false); audio.play('back', 0.3); if (settingsFrom === 'hub') showHub(); }
@@ -215,7 +215,7 @@ gfx.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if 
 (async () => {
   ui.theme(ch); ui.only('title'); ui.startBtn.disabled = true; ui.startBtn.textContent = 'Loading';
   hub = new Hub(gfx); tunnel = new Tunnel(hub.shared); highway = new Highway(gfx);
-  await Promise.all([hub.load(), highway.init()]); resize(); hub.setCharacter(ch, true); hub.update(0.016, {}); gfx.renderer.compile(hub.scene, hub.camera);
+  await Promise.all([hub.load(), highway.init(), ...CHARACTERS.map(async (c) => { if (await hasSong(c.song.file)) music.add(c.id); })]); if (lockOf(ch)) { ch = firstOpen(); ui.theme(ch); } resize(); hub.setCharacter(ch, true); hub.update(0.016, {}); gfx.renderer.compile(hub.scene, hub.camera);
   state = 'title'; ui.startBtn.disabled = false; ui.startBtn.textContent = 'Start'; ui.startBtn.focus({ preventScroll: true }); requestAnimationFrame(frame);
 })().catch((e) => { console.error(e); ui.startBtn.textContent = 'This browser cannot run WebGL 2'; });
 
