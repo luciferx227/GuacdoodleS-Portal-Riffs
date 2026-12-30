@@ -206,11 +206,18 @@ export async function autoChart(buffer, { bpm, offset, t0 = 0, t1 = buffer.durat
   // each level gets its own share of the strongest notes, a little more in busy bars and less in calm ones
   const span = bar * 2, wins = new Map(); for (const h of kept) { const k = Math.floor((h.t - offset + 1e-3) / span); (wins.get(k) ?? wins.set(k, []).get(k)).push(h); }
   const mean = kept.length / Math.max(1, wins.size);
-  for (const list of wins.values()) { const busy = Math.max(0.6, Math.min(1.3, list.length / mean)), lim = [1.5, 2.5, 3.9, 5.6].map((x) => x * span * busy); list.sort((a, b) => b.w - a.w).forEach((h, r) => { h.only = DIFFS.filter((_, i) => r < lim[i]); }); }
+  for (const list of wins.values()) { const busy = Math.max(0.6, Math.min(1.3, list.length / mean)), lim = [1.3, 2, 2.7, 3.9].map((x) => x * span * busy); list.sort((a, b) => b.w - a.w).forEach((h, r) => { h.only = DIFFS.filter((_, i) => r < lim[i]); }); }
   onProgress(1);
   return { ...buildAll(kept, bpm, offset, bar), auto: true };
 }
 
+// Two thumbs cannot play sixteenth runs. On touch screens the notes between the main ones step aside.
+export function forThumbs(list, { bpm, offset }, gap = 0.19) {
+  const at = new Map(); for (const n of list) (at.get(n.t) ?? at.set(n.t, []).get(n.t)).push(n);
+  const six = 15 / bpm, rank = (t) => { const s = Math.round((t - offset) / six); return s % 4 === 0 ? 0 : s % 2 === 0 ? 1 : 2; }, kept = [];
+  for (const t of [...at.keys()].sort((a, b) => at.get(b).length - at.get(a).length || rank(a) - rank(b) || a - b)) if (!kept.some((k) => Math.abs(k - t) < gap)) kept.push(t);
+  return kept.sort((a, b) => a - b).flatMap((t) => at.get(t));
+}
 export function validateChart(c) {
   if (!c || typeof c.bpm !== 'number' || !c.difficulties) return null;
   const out = { bpm: c.bpm, offset: +c.offset || 0, difficulties: {} };

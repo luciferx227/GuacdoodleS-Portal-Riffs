@@ -1,5 +1,5 @@
-// Keyboard, multi-touch and gamepads. Every press carries the time it physically happened.
-export const DEFAULT_KEYS = { lanes: ['KeyA', 'KeyS', 'KeyD', 'KeyJ', 'KeyK'], special: 'Space', strum: 'Enter', pause: 'Escape' };
+// Keyboard, mouse, multi-touch and gamepads. Every press carries the time it physically happened.
+export const DEFAULT_KEYS = { lanes: ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG'], special: 'Space', strum: 'Enter', pause: 'Escape' };
 export const DEFAULT_PAD = { lanes: [14, 15, 2, 0, 1], special: 3, strum: 5, pause: 9 };
 // Guitar controllers in the usual XInput layout: green, red, yellow, blue, orange.
 const GUITAR = { lanes: [0, 1, 3, 2, 4], special: 8, strum: 13, strum2: 12, pause: 9 };
@@ -12,16 +12,17 @@ export const padLabel = (b) => PADN[b] ?? `Button ${b}`;
 
 export class Input {
   constructor(settings) {
-    this.s = settings; this.h = {}; this.enabled = false; this.pointers = new Map(); this.pads = new Map(); this.capture = null; this.holds = [0, 0, 0, 0, 0]; this.keysDown = new Set();
+    this.s = settings; this.h = {}; this.enabled = false; this.pointers = new Map(); this.mice = new Map(); this.pads = new Map(); this.capture = null; this.holds = [0, 0, 0, 0, 0]; this.keysDown = new Set();
     addEventListener('keydown', (e) => this.key(e, true), true); addEventListener('keyup', (e) => this.key(e, false), true);
     addEventListener('blur', () => this.releaseAll());
   }
-  // handlers: press(lane, ms), release(lane, ms), strum(ms), special(ms), pause()
+  // handlers: press(lane, ms), release(lane, ms), strum(ms), special(ms), pause(),
+  //   chord(lane, ms) -> lanes to press together, or null when no note there can be hit; aim(lane) for hover
   bind(h) { this.h = h; }
   // a key and a finger may share a lane: every press counts, only the last release ends a hold
   dn(l, ms) { this.holds[l]++; this.h.press?.(l, ms); }
   up(l, ms) { this.holds[l] = Math.max(0, this.holds[l] - 1); if (!this.holds[l]) this.h.release?.(l, ms); }
-  releaseAll() { const t = performance.now(); this.pointers.clear(); this.keysDown.clear(); for (let l = 0; l < 5; l++) if (this.holds[l]) { this.holds[l] = 0; this.h.release?.(l, t); } }
+  releaseAll() { const t = performance.now(); this.pointers.clear(); this.mice.clear(); this.keysDown.clear(); for (let l = 0; l < 5; l++) if (this.holds[l]) { this.holds[l] = 0; this.h.release?.(l, t); } }
 
   key(e, down) {
     if (this.capture?.kind === 'key') { if (down) { e.preventDefault(); e.stopPropagation(); const c = this.capture; this.capture = null; c.done(e.code); } return; }
@@ -37,12 +38,31 @@ export class Input {
   attachTouch(zone, laneAt) {
     const end = (e) => { const l = this.pointers.get(e.pointerId); if (l === undefined) return; this.pointers.delete(e.pointerId); this.up(l, stamp(e)); };
     zone.addEventListener('pointerdown', (e) => {
-      if (!this.enabled || e.button > 0) return; const l = laneAt(e.clientX, e.clientY); if (l < 0) return;
+      if (!this.enabled || e.pointerType === 'mouse' || e.button > 0) return; const l = laneAt(e.clientX, e.clientY); if (l < 0) return;
       e.preventDefault(); this.pointers.set(e.pointerId, l); this.dn(l, stamp(e)); if (this.s.haptics && e.pointerType === 'touch') navigator.vibrate?.(8);
     }, { passive: false });
+    this.attachMouse(zone, laneAt);
     // on window, not the zone: a finger may slide off before lifting
     addEventListener('pointerup', end); addEventListener('pointercancel', end);
     for (const t of ['touchstart', 'touchmove', 'contextmenu']) zone.addEventListener(t, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  }
+
+  // Left and right buttons both play, so fast runs can alternate. One click takes a whole chord, because a mouse
+  // cannot be in two places. Dragging onto a note plays it; dragging over an empty lane changes nothing.
+  // Uses mouse events: pointer events stay silent when a second button goes down.
+  attachMouse(zone, laneAt) {
+    const take = (b, l, ms) => { const lanes = this.h.chord?.(l, ms) ?? [l]; this.mice.set(b, lanes); for (const x of lanes) this.dn(x, ms); };
+    const drop = (b, ms) => { const lanes = this.mice.get(b); if (!lanes) return; this.mice.delete(b); for (const x of lanes) this.up(x, ms); };
+    let at = -1;
+    zone.addEventListener('mousedown', (e) => {
+      if (!this.enabled) return; e.preventDefault(); const ms = stamp(e); if (e.button === 1) { this.h.special?.(ms); return; } if (e.button > 2) return;
+      at = laneAt(e.clientX, e.clientY); if (at < 0) return; drop(e.button, ms); take(e.button, at, ms);
+    });
+    addEventListener('mousemove', (e) => {
+      if (!this.enabled) return; const l = laneAt(e.clientX, e.clientY); if (l === at) return; at = l; this.h.aim?.(l); if (l < 0) return; const ms = stamp(e);
+      for (const [b, lanes] of [...this.mice]) if (!lanes.includes(l) && this.h.chord?.(l, ms)) { drop(b, ms); take(b, l, ms); }
+    });
+    addEventListener('mouseup', (e) => drop(e.button, stamp(e)));
   }
 
   poll() {

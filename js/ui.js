@@ -97,9 +97,16 @@ export class UI {
   layoutHud(hw, touch, lanes) {
     const a = hw.project(0), b = hw.project(lanes - 1), w = (b.x - a.x) / Math.max(1, lanes - 1), st = this.hud.style, H = innerHeight; this.touch = touch; this.hud.classList.toggle('touch', touch);
     st.setProperty('--sx0', `${a.x - w / 2}px`); st.setProperty('--sx1', `${b.x + w / 2}px`); st.setProperty('--sy', `${a.y}px`); st.setProperty('--lane', `${w}px`); st.setProperty('--fy', `${(0.5 - hw.farY / 2) * H}px`); st.setProperty('--n', lanes); this.lanes = lanes;
+    const a2 = hw.project(0, -10), b2 = hw.project(lanes - 1, -10), w2 = (b2.x - a2.x) / Math.max(1, lanes - 1); this.edge = { y: a.y, x0: a.x - w / 2, x1: b.x + w / 2, y2: a2.y, x02: a2.x - w2 / 2, x12: b2.x + w2 / 2 };
     this.padEls.forEach((p, i) => { p.hidden = i >= lanes; });
   }
-  laneAt(x) { const r = this.pads.getBoundingClientRect(), k = (x - r.left) / r.width; if (k < -0.12 || k > 1.12) return -1; return Math.max(0, Math.min(this.lanes - 1, Math.floor(k * this.lanes))); }
+  // Above the strike line the road narrows, so a click on an approaching note still finds its own lane.
+  laneAt(x, y) {
+    let { left, width } = this.pads.getBoundingClientRect(); const e = this.edge;
+    if (!this.touch && y < e.y) { const f = Math.min(1, (e.y - y) / (e.y - e.y2)); left = e.x0 + (e.x02 - e.x0) * f; width = e.x1 + (e.x12 - e.x1) * f - left; }
+    const k = (x - left) / width, slack = this.touch ? 0.12 : 0.3; if (k < -slack || k > 1 + slack) return -1; return Math.max(0, Math.min(this.lanes - 1, Math.floor(k * this.lanes)));
+  }
+  aim(l) { this.padEls.forEach((p, i) => p.classList.toggle('aim', i === l)); }
   setPad(l, on) { this.padEls[l]?.classList.toggle('on', on); }
   update(s, p) {
     const L = this.last, d = this.d, set = (k, v, f) => { if (L[k] !== v) { L[k] = v; f(v); } };
@@ -120,9 +127,9 @@ export class UI {
     const e = this.d.coach; if (!step) { e.hidden = true; return; }
     const { settings: s, touch, lanes } = o, key = (l) => h('kbd', { style: `--c:${LANES[l].color}` }, keyLabel(s.keys.lanes[l])), keys = Array.from({ length: lanes }, (_, l) => key(l)), strum = h('kbd', {}, keyLabel(s.keys.strum)), power = h('kbd', {}, keyLabel(s.keys.special));
     const T = {
-      tap: ['Tap the notes', s.strum ? ['Hold the matching key and press ', strum, ' when a note reaches its ring.'] : touch ? ['Tap the matching pad when a note reaches its ring.'] : ['Press ', ...keys, ' when a note reaches its ring.']],
+      tap: ['Tap the notes', s.strum ? ['Hold the matching key and press ', strum, ' when a note reaches its ring.'] : touch ? ['Tap the matching pad when a note reaches its ring.'] : ['Press ', ...keys, ' when a note reaches its ring. Or click its lane.']],
       hold: ['Hold the long ones', [touch ? 'Keep your finger down until the tail runs out.' : 'Keep the key down until the tail runs out.']],
-      chord: ['Two at once', [touch ? 'When two notes are linked, tap both pads together.' : 'When two notes are linked, press both keys together.']],
+      chord: ['Two at once', [touch ? 'When two notes are linked, tap both pads together.' : 'When two notes are linked, press both keys together, or click either one.']],
       star: ['Catch the star notes', ['Notes with gold stripes fill the Portal Power ring.']],
       power: ['Use Portal Power', touch ? ['The ring is full. Tap it.'] : ['The ring is full. Press ', power, '.']],
       double: ['Everything counts double', ['Hit all you can before the ring runs out.']],
@@ -138,7 +145,7 @@ export class UI {
     const best = r.score > (prev?.score ?? 0), c = r.count, row = (k, v, cls) => h('div', { class: cls }, h('dt', {}, k), h('dd', {}, v)), sc = h('b', { class: 'final' }, '0');
     this.res.replaceChildren(...[h('div', { class: 'rhead' }, h('div', { class: 'medal' }, portrait(ch)), h('div', {}, h('h2', { style: fontOf(ch) }, ch.world), h('p', {}, `${song.title} · ${DIFF_NAMES[diff]}`))), starRow(r.stars, 'big'), sc, best ? h('p', { class: 'newbest' }, prev ? `New best, up ${fmt(r.score - prev.score)}` : 'New best') : prev ? h('p', { class: 'oldbest' }, `Best: ${fmt(prev.score)}`) : null,
       r.cleared ? null : h('p', { class: 'notclear' }, `Hit at least half the notes to earn stars${bossLocked && !ch.boss ? ' and count toward the boss' : ''}.`),
-      h('dl', { class: 'main' }, row('Accuracy', pct(r.accuracy)), row('Max combo', `${r.maxCombo}${r.fullCombo ? ' (full)' : ''}`)), h('dl', { class: 'hits' }, row('Perfect', c.perfect, 'perfect'), row('Great', c.great, 'great'), row('Good', c.good, 'good'), row('Miss', c.miss, 'miss')), h('p', { class: 'timing' }, c.early + c.late ? `${c.early} early, ${c.late} late` : ''),
+      h('dl', { class: 'main' }, row('Accuracy', pct(r.accuracy)), row('Max combo', `${r.maxCombo}${r.fullCombo ? ' (full)' : ''}`)), h('dl', { class: 'hits' }, row('Perfect', c.perfect, 'perfect'), row('Great', c.great, 'great'), row('Good', c.good, 'good'), row('Miss', c.miss, 'miss')), h('p', { class: 'timing' }, [c.early + c.late ? `${c.early} early, ${c.late} late` : '', c.stray ? `${c.stray} extra ${c.stray === 1 ? 'press' : 'presses'}` : ''].filter(Boolean).join(', ')),
       ...(unlockedBoss ? [h('p', { class: 'unlock' }, 'You finished five songs. Dr. String Fingers is unlocked.')] : []), h('div', { class: 'row' }, h('button', { class: 'btn big', onclick: () => this.act.retry() }, 'Retry'), h('button', { class: 'btn', onclick: () => this.act.quit() }, `Back to ${HUB_NAME}`))].filter(Boolean));
     const t0 = performance.now(), roll = () => { const k = Math.min(1, (performance.now() - t0) / 1100); sc.textContent = fmt(r.score * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(roll); }; roll();
   }

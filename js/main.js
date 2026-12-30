@@ -4,7 +4,7 @@ import { CHARACTERS, SHARED_SONG, byId } from './characters.js';
 import { AudioEngine, hasSong } from './audio.js';
 import { Input, DEFAULT_KEYS, DEFAULT_PAD, keyLabel } from './input.js';
 import { Session, prepareNotes, planGrabs } from './scoring.js';
-import { DIFFS, DIFF_LANES } from './chart.js';
+import { DIFFS, DIFF_LANES, forThumbs } from './chart.js';
 import { Gfx, Tunnel } from './effects.js';
 import { Highway } from './highway.js';
 import { Stage, Hub } from './stage.js';
@@ -24,6 +24,9 @@ const store = {
 };
 store.load();
 const settings = store.data.settings = { speed: 1, noFail: false, strum: false, pads: 'auto', haptics: true, unlockAll: false, musicVol: 0.85, sfxVol: 0.6, audioOffset: 0, visualOffset: 0, quality: 'auto', reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, keys: structuredClone(DEFAULT_KEYS), pad: structuredClone(DEFAULT_PAD), ...store.data.settings };
+
+// The lane keys used to be A S D J K. Move players who never changed them to the new ones, once.
+if (settings.keysV !== 2) { if (settings.keys.lanes.join() === 'KeyA,KeyS,KeyD,KeyJ,KeyK') settings.keys.lanes = [...DEFAULT_KEYS.lanes]; settings.keysV = 2; }
 
 const params = new URLSearchParams(location.search), AUTO = params.has('autoplay');   // ?autoplay plays itself, scores are not saved
 const LEAD_IN = 3, COUNT = 0.7;
@@ -75,7 +78,7 @@ function openSettings() {
 let settingsFrom = 'hub'; function closeSettings() { input.capture = null; ui.show('settings', false); audio.play('back', 0.3); if (settingsFrom === 'hub') showHub(); }
 
 /* ---------- entering a world ---------- */
-const speedFor = () => ({ easy: 9.5, medium: 11, hard: 13, expert: 14.5 }[lesson ? 'easy' : diff] * settings.speed);
+const speedFor = () => ({ easy: 9, medium: 10, hard: 11, expert: 12 }[lesson ? 'easy' : diff] * settings.speed);
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
 function dropStage() { sess = null; lesson = null; nextSong = null; if (stage) { stage.dispose(); stage = null; gfx.disposeComposer(); gfx.renderer.renderLists.dispose(); } }
 async function enterWorld(teach = false) {
@@ -93,7 +96,7 @@ let prog = 0; const idle = () => ({ t: 0, beat: 0, kick: 0, f: audio.f, power: f
 /* ---------- playing ---------- */
 function startSong() {
   lesson = null;
-  const c = song.chart, notes = prepareNotes(c.difficulties[diff], c, song.start, song.end), lanes = Math.max(DIFF_LANES[diff], ...notes.map((n) => n.lane + 1));
+  const c = song.chart, list = c.difficulties[diff], notes = prepareNotes(usePads() ? forThumbs(list, c) : list, c, song.start, song.end), lanes = Math.max(DIFF_LANES[diff], ...notes.map((n) => n.lane + 1));
   sess = new Session({ notes, bpm: c.bpm, difficulty: diff, noFail: settings.noFail, strum: settings.strum, grabs: ch.boss ? planGrabs(notes, song.start, song.end, lanes) : [], on: onEvent });
   begin(notes, lanes);
 }
@@ -106,7 +109,7 @@ function taught() { store.data.taught = true; store.save(); }
 function startLesson() {
   const lanes = DIFF_LANES[diff], notes = []; song = audio.lessonSong(LESSON_BPM);
   sess = new Session({ notes, bpm: LESSON_BPM, difficulty: 'easy', noFail: true, strum: settings.strum, on: onEvent });
-  lesson = new Lesson({ sess, lanes, lead: 24 / (9.5 * settings.speed), on: onLesson }); ui.coach(null); begin(notes, lanes);
+  lesson = new Lesson({ sess, lanes, lead: 24 / (9 * settings.speed), on: onLesson }); ui.coach(null); begin(notes, lanes);
 }
 function onLesson(type, step, i) {
   const tip = () => ui.coach(step, { i, n: lesson.steps.length, lanes: highway.lanes, settings, touch: usePads(), again: type === 'again' });
@@ -151,8 +154,9 @@ input.bind({
   press(l, ms) { if (!sess || !inPlay() || l >= highway.lanes) return; const t = judgeTime(ms); ui.setPad(l, true); if (state === 'count' && t < pausedAt - 0.13) { sess.down[l] = true; return; } sess.press(l, t); },
   release(l, ms) { if (!sess || !audio.track) { if (sess) { sess.down[l] = false; } ui.setPad(l, false); return; } sess.release(l, judgeTime(ms)); ui.setPad(l, false); },
   strum(ms) { if (inPlay()) sess.strumHit(judgeTime(ms)); }, special() { act.special(); }, pause() { act.pause(); },
+  chord: (l, ms) => (sess && inPlay() && l < highway.lanes ? sess.chordAt(l, judgeTime(ms)) : null), aim(l) { ui.aim(l); },
 });
-input.attachTouch(ui.zone, (x) => ui.laneAt(x));
+input.attachTouch(ui.zone, (x, y) => ui.laneAt(x, y));
 
 // Plays exactly on time; used for ?autoplay and for testing sync and rendering.
 const bot = { i: 0, rel: [], reset() { this.i = 0; this.rel = []; }, step(t) { const N = sess.notes; for (; this.i < N.length && N[this.i].t <= t; this.i++) { const n = N[this.i]; if (n.state) continue; sess.press(n.lane, n.t); this.rel.push([n.t + Math.max(0.05, n.len), n.lane]); } this.rel = this.rel.filter(([e, l]) => { if (t < e) return true; sess.release(l, e); return false; }); for (const g of sess.grabs) if (g.state === 'held' && t > g.t + 0.2 * (g.taps + 1)) sess.press(g.lane, t); if (sess.meter >= 1) sess.special(); } };

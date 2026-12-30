@@ -16,12 +16,16 @@ Then open <http://localhost:8000>. The chart editor is at <http://localhost:8000
 
 ## Controls
 
-| Action | Keyboard | Touch |
-| --- | --- | --- |
-| Five lanes | A S D J K | Five pads |
-| Portal Power, when the ring is full | Space | Tap the ring |
-| Pause | Esc | Pause button |
-| Strum, only in strum mode | Enter | |
+| Action | Keyboard | Mouse | Touch |
+| --- | --- | --- | --- |
+| Five lanes | A S D F G | Click a lane, left or right button | Five pads |
+| Portal Power, when the ring is full | Space | Click the ring, or middle button | Tap the ring |
+| Pause | Esc | Pause button | Pause button |
+| Strum, only in strum mode | Enter | | |
+
+Easy uses three lanes, Medium four, and Hard and Expert five. With the mouse, one click plays both notes of a pair, and dragging onto a note with the button held plays it too.
+
+Pressing when there is nothing to hit breaks the combo, drains the vibe and lowers accuracy, so mashing does not work. On touch screens Expert leaves out the fastest runs so it can be played with two thumbs.
 
 All keys and gamepad buttons can be changed in Settings. Guitar controllers that the browser reports as gamepads use green, red, yellow, blue and orange for the five lanes.
 
@@ -66,7 +70,7 @@ A generated chart is a good start. A chart edited by hand plays better.
    - Drag a note to move it. Drag the end of a hold to change its length.
    - Right-click a note, or select it and press Delete, to remove it.
    - Shift-click selects several. The arrow keys nudge them, and Shift with left or right changes their length.
-   - A S D J K add notes at the playhead, also while the song plays.
+   - A S D F G add notes at the playhead, also while the song plays.
    - Space plays and pauses. Ctrl+Z undoes. Ctrl with the mouse wheel zooms.
 5. Use **½ speed** to check fast parts. The pitch drops too.
 6. Press **Export JSON** and save the file as `assets/charts/<id>.json`, replacing the placeholder.

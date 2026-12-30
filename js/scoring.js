@@ -10,6 +10,8 @@ export const POWER_SECS = 8;
 // With No Fail a song always reaches the end, so finishing alone proves nothing. It counts when the
 // vibe never ran out, or when at least half the notes were hit.
 const CLEAR_AT = 0.5;
+// A press that hits nothing breaks the combo, drains the vibe and counts against accuracy, so mashing loses to playing.
+const STRAY_VIBE = -0.02, STRAY_WEIGHT = 0.5;
 
 export function prepareNotes(list, { bpm, offset }, from, to) {
   const bar8 = (60 / bpm) * 32;
@@ -39,13 +41,13 @@ export class Session {
     this.lanes = [0, 1, 2, 3, 4].map((l) => notes.filter((n) => n.lane === l)); this.head = [0, 0, 0, 0, 0]; this.active = [null, null, null, null, null];
     this.groups = []; for (const n of notes) (this.groups[n.group] ??= []).push(n); this.gHead = 0;
     this.down = [false, false, false, false, false]; this.score = 0; this.combo = 0; this.maxCombo = 0; this.meter = 0; this.powerUntil = -Infinity; this.vibe = 0.7; this.emptied = false; this.failed = false; this.t = -1e9;
-    this.count = { perfect: 0, great: 0, good: 0, miss: 0, early: 0, late: 0, stray: 0, stolen: 0 }; this.w = 0; this.judged = 0;
+    this.count = { perfect: 0, great: 0, good: 0, miss: 0, early: 0, late: 0, stray: 0, stolen: 0 }; this.w = 0; this.judged = 0; this.broke = false; this.lastHit = [-9, -9, -9, -9, -9];
   }
   get power() { return this.t < this.powerUntil; }
   get powerLeft() { return Math.max(0, Math.min(1, (this.powerUntil - this.t) / POWER_SECS)); }
   get comboMult() { return this.combo >= 30 ? 4 : this.combo >= 20 ? 3 : this.combo >= 10 ? 2 : 1; }
   get mult() { return this.comboMult * (this.power ? 2 : 1); }
-  get accuracy() { return this.judged ? this.w / this.judged : 0; }
+  get accuracy() { return this.judged ? this.w / (this.judged + this.count.stray * STRAY_WEIGHT) : 0; }
   get cleared() { return this.judged > 0 && (!this.emptied || this.accuracy >= CLEAR_AT); }
   get stars() { const a = this.accuracy; return !this.cleared ? 0 : a >= 0.95 ? 5 : a >= 0.86 ? 4 : a >= 0.74 ? 3 : a >= 0.58 ? 2 : 1; }
   grabOn(lane) { return this.grabs.find((g) => g.state === 'held' && g.lane === lane); }
@@ -60,7 +62,16 @@ export class Session {
     }
     if (this.strum) return;
     const n = this.find(lane, t);
-    if (n) this.hit(n, t); else this.stray(lane);
+    if (n) this.hit(n, t); else if (!this.harmless(lane, t)) this.stray(lane);
+  }
+  // Presses that miss without being a guess: a finger bouncing, a note pressed just too late (already a miss),
+  // the last taps against the boss's strings, or tapping along where there is nothing to play.
+  harmless(lane, t) {
+    if (t - this.lastHit[lane] < 0.1 || this.grabs.some((g) => g.lane === lane && g.end !== undefined && t - g.end < 0.4)) return true;
+    const q = this.lanes[lane]; for (let i = this.head[lane] - 1; i >= 0 && t - q[i].t < 0.25; i--) if (q[i].state === MISSED) return true;
+    for (let i = this.gHead; i < this.groups.length && this.groups[i][0].t < t + 0.7; i++) if (this.groups[i][0].t > t - 0.7) return false;
+    for (let i = this.gHead - 1; i >= 0 && this.groups[i][0].t > t - 0.7; i--) return false;
+    return true;
   }
   release(lane, t) {
     this.down[lane] = false; const n = this.active[lane]; if (!n) return;
@@ -74,28 +85,30 @@ export class Session {
       const g = this.groups[i], d = Math.abs(g[0].t - t); if (g[0].t - t > WINDOWS.good) break; if (d > WINDOWS.good) continue;
       const live = g.filter((n) => n.state === PENDING); if (live.length && (!best || d < best.d)) best = { d, live };
     }
-    if (!best) return void this.stray(-1, true);
+    if (!best) return void this.stray(-1);
     const want = best.live.map((n) => n.lane), top = Math.max(...want), all = want.every((l) => this.down[l]);
     // single notes may be fretted with lower lanes still held, like on a guitar neck
     const extra = this.down.some((d, l) => d && !this.active[l] && !want.includes(l) && (want.length > 1 || l > top));
-    if (all && !extra) for (const n of best.live) this.hit(n, t); else this.stray(want[0], true);
+    if (all && !extra) for (const n of best.live) this.hit(n, t); else this.stray(want[0]);
   }
   find(lane, t, before = Infinity) {
     const q = this.lanes[lane]; let i = this.head[lane]; while (i < q.length && q[i].state !== PENDING) i++; this.head[lane] = i;
     for (; i < q.length && q[i].t - t <= WINDOWS.good; i++) if (q[i].state === PENDING && t - q[i].t <= WINDOWS.good && q[i].t < before) return q[i];
     return null;
   }
+  // Every lane of the chord whose note could be hit in this lane now, or null.
+  chordAt(lane, t) { const n = this.find(lane, t); return n && this.groups[n.group].filter((x) => x.state === PENDING).map((x) => x.lane); }
   hit(n, t) {
     const d = t - n.t, a = Math.abs(d), j = a <= WINDOWS.perfect ? 'perfect' : a <= WINDOWS.great ? 'great' : 'good';
-    n.state = HIT; n.delta = d; this.count[j]++; if (j !== 'perfect') this.count[d < 0 ? 'early' : 'late']++; this.judged++; this.w += WEIGHT[j];
+    n.state = HIT; n.delta = d; this.lastHit[n.lane] = t; this.count[j]++; if (j !== 'perfect') this.count[d < 0 ? 'early' : 'late']++; this.judged++; this.w += WEIGHT[j];
     this.combo++; this.maxCombo = Math.max(this.maxCombo, this.combo); this.score += POINTS[j] * this.mult; this.addVibe(VIBE[j]);
     if (n.star) { const was = this.meter; this.meter = Math.min(1, this.meter + n.charge); if (was < 0.999 && this.meter >= 0.999) { this.meter = 1; this.on('ready'); } }
     if (n.len) { n.holding = true; n.held = Math.max(t, n.t); this.active[n.lane] = n; }
     this.on('hit', n, j, d);
     if ([10, 20, 30, 50].includes(this.combo) || (this.combo >= 100 && this.combo % 100 === 0)) this.on('combo', this.combo);
   }
-  stray(lane, breaks = false) { this.count.stray++; this.addVibe(-0.012); if (breaks) this.breakCombo(); this.on('stray', lane); }
-  breakCombo() { const c = this.combo; this.combo = 0; if (c >= 10) this.on('break', c); }
+  stray(lane) { this.count.stray++; this.addVibe(STRAY_VIBE); this.breakCombo(); this.on('stray', lane); }
+  breakCombo() { const c = this.combo; this.combo = 0; this.broke = true; if (c >= 10) this.on('break', c); }
   miss(n) { n.state = MISSED; this.count.miss++; this.judged++; this.breakCombo(); this.addVibe(-MISS_VIBE[this.difficulty] * (this.power ? 0.5 : 1)); this.on('miss', n); }
   addVibe(v) { if (this.failed) return; this.vibe = Math.max(0, Math.min(1, this.vibe + v)); if (this.vibe <= 0) { this.emptied = true; if (!this.noFail) { this.failed = true; this.on('fail'); } } }
   sustainTo(n, t) { const e = Math.min(t, n.t + n.len); if (e > n.held) { this.score += ((e - n.held) * this.bpm / 60) * SUSTAIN_PER_BEAT * this.mult; n.held = e; } }
@@ -131,5 +144,5 @@ export class Session {
     }
     while (this.gHead < this.groups.length && this.groups[this.gHead].every((n) => n.state !== PENDING)) this.gHead++;
   }
-  result() { return { score: Math.round(this.score), accuracy: this.accuracy, maxCombo: this.maxCombo, count: { ...this.count }, stars: this.stars, cleared: this.cleared, total: this.notes.length, fullCombo: this.count.miss === 0 && this.judged > 0, failed: this.failed }; }
+  result() { return { score: Math.round(this.score), accuracy: this.accuracy, maxCombo: this.maxCombo, count: { ...this.count }, stars: this.stars, cleared: this.cleared, total: this.notes.length, fullCombo: !this.broke && this.judged > 0, failed: this.failed }; }
 }
