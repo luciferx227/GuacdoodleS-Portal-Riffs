@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { loadTexture, shader, particles, beam, sky, vortexDisc, col, mixc, disposeTree, VORTEX, NOISE } from './effects.js';
 import { CHARACTERS } from './characters.js';
+import { LANES } from './config.js';
 import { WORLDS } from './worlds.js';
 
 export const HEIGHT = 4;   // performer height in world units
@@ -42,7 +43,7 @@ export class Performer {
   show(i) { const t = this.tex[i]; if (!t) return false; this.cur = i; this.u.map.value = t; this.u.uHalo.value = this.soft[i]; const { width: w, height: h } = t.image; this.u.uTexel.value.set(1 / w, 1 / h); const H = this.scale * (this.art.h?.[i] ?? 1); this.wide = H * w / h; this.flip.scale.set(this.wide, H, 1); return true; }
   // Card-turn: rotate edge-on, swap the picture, rotate back. Several frames make a full spin.
   spinTo(frames, per = 0.16) { if (this.turn || !frames.every((i) => this.tex[i])) return; this.turn = { frames, per, k: 0, i: 0, half: false }; }
-  react(kind) { if (kind === 'big') { this.lean = (this.lean > 0 ? -1 : 1) * 0.2; this.sq = Math.max(this.sq, 0.09); this.hop = Math.max(this.hop, 0.35); } else if (kind === 'miss') { this.slump = Math.min(1, this.slump + 0.55); } else if (kind === 'hit') { this.slump *= 0.6; this.sq = Math.max(this.sq, 0.025); } else if (kind === 'power') { this.hop = 0.9; this.sq = 0.14; } }
+  react(kind, side = 0) { if (side && kind !== 'miss') this.lean += side * 0.07; if (kind === 'big') { this.lean = (this.lean > 0 ? -1 : 1) * 0.2; this.sq = Math.max(this.sq, 0.09); this.hop = Math.max(this.hop, 0.35); } else if (kind === 'miss') { this.slump = Math.min(1, this.slump + 0.55); } else if (kind === 'hit') { this.slump *= 0.6; this.sq = Math.max(this.sq, 0.05); } else if (kind === 'power') { this.hop = 0.9; this.sq = 0.14; } }
 
   update(dt, c) {
     this.time += dt; const u = this.u, a = this.art, live = c.live ?? 1, swing = (c.reduced ? 0.4 : 1) * live, ph = c.beat - Math.floor(c.beat), bob = Math.pow(1 - ph, 2.2) * swing * (0.5 + 0.5 * c.energy);
@@ -92,19 +93,36 @@ export class Stage {
     this.perf = new Performer(ch, ch.colors); this.scene.add(this.perf.group);
     this.world = WORLDS[ch.id](this.scene, { shared: this.shared, colors: ch.colors, q: gfx.q, N: (n) => Math.max(8, Math.round(n * gfx.q.parts)) });
     this.halo = vortexDisc(this.shared, 4.6, ch.colors); this.halo.position.set(0, 2.6, this.world.haloZ ?? -2.2); this.halo.renderOrder = 2; this.scene.add(this.halo);
-    this.key = col('#fff'); this.pw = 0; this.cam = { zoom: 0, x: 0 }; this.t0 = 0; this.intro = 1;
+    this.lightRig(); this.key = col('#fff'); this.pw = 0; this.cam = { zoom: 0, x: 0 }; this.t0 = 0; this.intro = 1;
   }
   async load() { await this.perf.load(); }
-  // c: { t, beat, kick, f, power, energy, combo, laneX, reduced, touch, live }
+  // The player's light show: one spotlight per lane behind the performer. It fires on a hit, burns while a note
+  // is held and goes out on a miss, so the stage plays along with the song only as well as the player does.
+  lightRig() {
+    this.lv = [0, 0, 0, 0, 0]; this.dark = 0; this.punch = 0; this.ring = 0; this.build = 0; this.washV = 0;
+    this.lights = LANES.map((l, i) => { const x = i - 2, b = beam(this.shared, { color: l.color, len: 15, r0: 0.12, r1: 1.5, alpha: 0 }); b.position.set(x * 1.15, -0.1, -1.6); b.rotation.z = Math.PI - x * 0.2; b.renderOrder = 1; b.visible = false; this.scene.add(b); return b; });
+    this.wash = new THREE.Mesh(new THREE.PlaneGeometry(15, 11), shader(this.shared, { uC: col('#fff'), uAl: 0 }, 'void main(){float r=length((vUv-.5)*2.);gl_FragColor=vec4(uC,pow(max(0.,1.-r),2.)*uAl);}', { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.wash.position.set(0, 2.6, -1.7); this.wash.renderOrder = 1; this.scene.add(this.wash);
+    this.blast = new THREE.Mesh(new THREE.PlaneGeometry(34, 34), shader(this.shared, { uC: col(this.ch.colors[1]), uD: col(this.ch.colors[2]), uK: 0 }, 'void main(){float r=length((vUv-.5)*2.),e=1.-uK;float w=exp(-pow(abs(r-e)*13.,2.))+.35*exp(-pow(abs(r-e*.72)*16.,2.));gl_FragColor=vec4(mix(uC,uD,r)*1.4,w*uK*uK*step(r,1.));}', { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.blast.position.set(0, 2.2, -1.5); this.blast.renderOrder = 1; this.blast.visible = false; this.scene.add(this.blast);
+  }
+  play(lane, lanes, big) { this.lv[lane] = 1.15; this.dark = 0; this.washV = big ? 1 : 0.7; this.wash.material.uniforms.uC.value.set(LANES[lane].color); if (big) this.punch = Math.max(this.punch, 0.014); this.lanes = lanes; }
+  out() { this.dark = 1; this.lv.fill(0); this.washV = 0; }
+  drop(k) { this.punch = 0.13 * k; this.ring = k; this.lv.fill(1.3); this.dark = 0; this.washV = 1; this.perf.react('big'); }
+  rig(dt, c) {
+    const n = this.lanes ?? 5, soft = c.reduced ? 0.45 : 1, base = c.live ? [0, 0, 0.1, 0.18, 0.28][c.mult ?? 1] + 0.3 * this.pw : 0; this.dark = Math.max(0, this.dark - dt * 0.7);
+    this.lights.forEach((b, i) => { const on = c.held?.[i], goal = on ? 0.85 + 0.25 * c.f.mid : base * (0.55 + 0.45 * c.kick) * (1 - this.dark) * (1 - this.build * 0.8); this.lv[i] = this.lv[i] > goal ? ease(this.lv[i], goal, on ? 9 : 5, dt) : ease(this.lv[i], goal, 7, dt); const x = i - (n - 1) / 2; b.visible = i < n && this.lv[i] > 0.01; b.position.x = x * 1.15; b.rotation.z = Math.PI - x * 0.2 - (c.reduced ? 0 : Math.sin(c.beat * Math.PI / 8 + i) * 0.05); b.userData.u.uAl.value = this.lv[i] * 0.62 * soft; });
+    this.washV = ease(this.washV, c.held?.some(Boolean) ? 0.45 : 0, 4.5, dt); this.wash.material.uniforms.uAl.value = this.washV * 0.4 * soft;
+    this.ring = Math.max(0, this.ring - dt * 1.1); this.blast.visible = this.ring > 0.01; this.blast.material.uniforms.uK.value = this.ring * soft; this.punch = ease(this.punch, 0, 4.2, dt); this.build = ease(this.build, c.build ?? 0, 6, dt);
+  }
+  // c: { t, beat, kick, f, power, energy, combo, mult, held, build, laneX, reduced, touch, live }
   update(dt, c) {
     const s = this.shared, soft = c.reduced ? 0.35 : 1; this.t0 += dt; s.uT.value = this.t0; s.uKick.value = c.kick * soft; s.uBass.value = c.f.bass; s.uMid.value = c.f.mid; s.uHigh.value = c.f.high; s.uEnergy.value = ease(s.uEnergy.value, c.energy, 2, dt);
     this.pw = ease(this.pw, c.power ? 1 : 0, 5, dt); s.uPower.value = this.pw * (c.reduced ? 0.6 : 1); s.uPx.value = this.gfx.h * this.gfx.pr / (2 * Math.tan(19 * Math.PI / 180));
     const o = this.halo.userData.u.uOpen; o.value = ease(o.value, c.power ? 1 : 0, 6, dt); this.halo.visible = o.value > 0.01;
-    const cc = { ...c, power: this.pw, kick: c.kick * soft, key: this.key, dt, time: this.t0 }; this.key.set('#fff'); this.world.update(cc); this.perf.update(dt, cc);
+    const cc = { ...c, power: this.pw, kick: c.kick * soft, key: this.key, dt, time: this.t0 }; this.key.set('#fff'); this.world.update(cc); this.perf.update(dt, cc); this.rig(dt, cc);
     const A = this.gfx.aspect, tall = A < 0.8; this.intro = ease(this.intro, 0, 2.2, dt); const mv = c.reduced ? 0 : 1;
     this.cam.x = ease(this.cam.x, Math.sin(this.t0 * 0.17) * 0.9 * mv, 1, dt); this.cam.zoom = ease(this.cam.zoom, c.kick * 0.012 * c.energy * mv + this.pw * 0.03, 12, dt);
     const base = tall ? { size: 0.27, mid: A > 0.52 ? 0.47 : 0.5 } : c.touch ? { size: 0.4, mid: 0.52 } : { size: 0.5, mid: 0.4 };
-    frameCamera(this.camera, A, { ...base, size: base.size * (1 + this.cam.zoom) / (1 + this.intro * 0.9), dx: this.cam.x, roll: mv * Math.sin(this.t0 * 0.23) * 0.006 });
+    frameCamera(this.camera, A, { ...base, size: base.size * (1 + this.cam.zoom + mv * (this.punch + 0.09 * this.build)) / (1 + this.intro * 0.9), dx: this.cam.x, roll: mv * Math.sin(this.t0 * 0.23) * 0.006 });
   }
   dispose() { this.perf.dispose(); this.world.dispose?.(); disposeTree(this.scene); }
 }

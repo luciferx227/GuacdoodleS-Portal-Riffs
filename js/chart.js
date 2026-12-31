@@ -1,7 +1,8 @@
 // Note charts. Two sources:
 //   chartFromSong()  - exact, from composed notes (demo tracks)
 //   autoChart()      - onset detection on any audio (MP3s, editor)
-// Shape: { bpm, offset, difficulties: { easy|medium|hard|expert: [{ t, lane, len }] } }
+// Shape: { bpm, offset, sections?, difficulties: { easy|medium|hard|expert: [{ t, lane, len }] } }
+// sections: [{ t, name, energy 0..1, drop 0..1 }], drop = how hard the lights and camera hit when it starts
 
 export const DIFFS = ['easy', 'medium', 'hard', 'expert'];
 export const DIFF_NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard', expert: 'Expert' };
@@ -222,6 +223,7 @@ export function validateChart(c) {
   if (!c || typeof c.bpm !== 'number' || !c.difficulties) return null;
   const out = { bpm: c.bpm, offset: +c.offset || 0, difficulties: {} };
   for (const d of DIFFS) out.difficulties[d] = (c.difficulties[d] || []).filter((n) => Number.isFinite(n.t) && n.lane >= 0 && n.lane <= 4).map((n) => ({ t: +n.t, lane: n.lane | 0, len: Math.max(0, +n.len || 0) })).sort((a, b) => a.t - b.t || a.lane - b.lane);
+  if (Array.isArray(c.sections)) out.sections = c.sections.filter((s) => Number.isFinite(s.t)).map((s) => ({ t: s.t, name: String(s.name ?? ''), energy: Math.max(0, Math.min(1, +s.energy || 0)), drop: Math.max(0, Math.min(1, +s.drop || 0)) })).sort((a, b) => a.t - b.t);
   return DIFFS.some((d) => out.difficulties[d].length) ? out : null;
 }
 

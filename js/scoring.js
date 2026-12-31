@@ -24,9 +24,11 @@ export function prepareNotes(list, { bpm, offset }, from, to) {
   return notes;
 }
 
-export function planGrabs(notes, from, to, lanes) {
+// drops: times of the big moments in the song, which he leaves to the player
+export function planGrabs(notes, from, to, lanes, drops = []) {
   const out = []; let t = from + 24, k = 0;
   while (t < to - 14) {
+    const d = drops.find((x) => t > x - 7.5 && t < x + 5.5); if (d !== undefined) { t = d + 5.5; continue; }
     // take the lane that costs the player least, never the same twice running
     let best = null;
     for (let l = 0; l < lanes; l++) { if (out.length && out[out.length - 1].lane === l) continue; const c = notes.filter((n) => n.lane === l && n.t > t - 0.2 && n.t < t + 2.6).length; if (!best || c < best.c) best = { l, c }; }

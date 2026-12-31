@@ -97,11 +97,11 @@ let prog = 0; const idle = () => ({ t: 0, beat: 0, kick: 0, f: audio.f, power: f
 function startSong() {
   lesson = null;
   const c = song.chart, list = c.difficulties[diff], notes = prepareNotes(usePads() ? forThumbs(list, c) : list, c, song.start, song.end), lanes = Math.max(DIFF_LANES[diff], ...notes.map((n) => n.lane + 1));
-  sess = new Session({ notes, bpm: c.bpm, difficulty: diff, noFail: settings.noFail, strum: settings.strum, grabs: ch.boss ? planGrabs(notes, song.start, song.end, lanes) : [], on: onEvent });
+  sess = new Session({ notes, bpm: c.bpm, difficulty: diff, noFail: settings.noFail, strum: settings.strum, grabs: ch.boss ? planGrabs(notes, song.start, song.end, lanes, song.sections.filter((s) => s.drop).map((s) => s.t)) : [], on: onEvent });
   begin(notes, lanes);
 }
 function begin(notes, lanes) {
-  const c = song.chart; highway.setup(ch.colors, notes, { bpm: c.bpm, offset: c.offset, lanes, speed: speedFor() }); kickI = 0; endAt = 0; stage.perf.pose = 0; stage.perf.slump = 0; stage.perf.lastBar = -1; if (stage.perf.cur) stage.perf.show(0);
+  const c = song.chart; highway.setup(ch.colors, notes, { bpm: c.bpm, offset: c.offset, lanes, speed: speedFor() }); kickI = 0; endAt = 0; dropAt = null; stage.lanes = lanes; stage.perf.pose = 0; stage.perf.slump = 0; stage.perf.lastBar = -1; if (stage.perf.cur) stage.perf.show(0);
   ui.setHud(ch, song, diff, settings); ui.only('hud'); resize(); input.releaseAll(); input.enabled = true; state = 'play'; countEnd = -1; tunnelFade = 0; ui.count(0); audio.start(song, lesson ? 0 : song.start - LEAD_IN, 0.12); if (AUTO) bot.reset(); document.activeElement?.blur();
 }
 /* ---------- tutorial ---------- */
@@ -126,9 +126,10 @@ function muteBefore() { for (let i = 0; i < 3; i++) audio.play('tick', 0.45, aud
 function onEvent(type, a, b, c) {
   const red = settings.reduced;
   switch (type) {
-    case 'hit': highway.hit(a.lane, b, a.star, red); ui.judge(b, c); audio.hitMusic(); if (lesson) audio.play('note', 0.5, 0, 2 ** ([0, 3, 5, 7, 10][a.lane] / 12)); stage.perf.react(sess.groups[a.group].length > 1 ? 'big' : 'hit'); laneX = a.lane - 2; break;
-    case 'miss': ui.judge('miss'); if (performance.now() - lastMiss > 90) { audio.play('miss', 0.42); lastMiss = performance.now(); } audio.missMusic(); stage.perf.react('miss'); break;
-    case 'stray': audio.play('miss', 0.22); break;
+    case 'hit': highway.hit(a.lane, b, a.star, red); ui.judge(b, c); audio.hitMusic(a.holding || sess.active.some(Boolean), sess.power); stage.play(a.lane, highway.lanes, a.star || sess.groups[a.group].length > 1); if (lesson) audio.play('note', 0.5, 0, 2 ** ([0, 3, 5, 7, 10][a.lane] / 12)); stage.perf.react(sess.groups[a.group].length > 1 ? 'big' : 'hit', (a.lane - (highway.lanes - 1) / 2) / 2); laneX = a.lane - 2; break;
+    case 'miss': ui.judge('miss'); if (performance.now() - lastMiss > 90) { audio.play('miss', song.lead ? 0.42 : 0.18); lastMiss = performance.now(); } audio.missMusic(); stage.perf.react('miss'); stage.out(); break;
+    case 'stray': audio.play('miss', 0.16); break;
+    case 'sustainEnd': case 'drop': if (!sess.active.some((n) => n && n !== a)) audio.holdEnd(type === 'drop'); break;
     case 'combo': ui.callout(a >= 50 ? `${a} combo` : `${a} combo, x${sess.comboMult}`); break;
     case 'break': ui.callout('Combo lost', 'bad'); break;
     case 'ready': audio.play('ready', 0.45); ui.callout('Portal Power ready', 'gold'); break;
@@ -142,7 +143,7 @@ function onEvent(type, a, b, c) {
     default:
   }
 }
-let laneX = 0, lastMiss = 0;
+let laneX = 0, lastMiss = 0, dropAt = null;
 function fail() { state = 'failed'; input.enabled = false; audio.collapse(); stage.perf.finale(false); const my = token, s = sess; const p = Math.round(100 * Math.max(0, (s.t - song.start) / (song.end - song.start))); setTimeout(() => { if (my !== token || state !== 'failed' || sess !== s) return; audio.stopTrack(); ui.failMsg.textContent = `You made it ${p}% of the way through ${ch.world}.`; ui.show('fail', true); ui.focus('fail'); }, 1500); }
 function finish() {
   state = 'results'; input.enabled = false; input.releaseAll(); audio.stopTrack(); const r = sess.result(), prev = store.best(ch.id, diff); let boss = false; stage.perf.finale(true); audio.play('ok', 0.5);
@@ -201,10 +202,12 @@ function frame(ts) {
   // kick pulse: the composed kicks for demo tracks, the beat plus detected bass hits for MP3s
   let kick = 0; if (run && t > song.start) { if (song.kicks) { const K = song.kicks; while (kickI < K.length - 1 && K[kickI + 1] <= tv) kickI++; while (kickI > 0 && K[kickI] > tv) kickI--; if (K[kickI] <= tv) kick = Math.exp(-(tv - K[kickI]) * 9); } else { const ph = beat - Math.floor(beat); kick = Math.max(f.hit * 0.8, Math.exp(-ph * 5) * f.bass * 0.9); } }
   let energy = 0.25; if (run) { if (song.sections.length) { for (const s of song.sections) if (s.t <= t) energy = s.energy; } else energy = Math.min(1, 0.15 + f.level * 1.25); } else if (state === 'results') energy = 0.45;
-  if (run && sess.power) laneX += 0; stage.update(dt, { t: tv, beat: run ? beat : ts / 600, kick, f, power: sess.power && run, energy, combo: sess.combo, laneX: nextLane(tv), reduced: settings.reduced, touch: usePads(), live: run && t > song.start - 0.2 ? 1 : state === 'results' ? 0.8 : 0 });
+  // the last two bars before a big drop pull the camera in and dim the lights; the drop lets it all go
+  let build = 0; if (run && state === 'play') for (const s of song.sections) if (s.drop) { const left = s.t - tv, span = 480 / bpm; if (s.drop >= 1 && left > 0 && left < span) build = 1 - left / span; if (left <= 0 && left > -0.25 && dropAt !== s) { dropAt = s; stage.drop(s.drop); highway.drop(s.drop); } }
+  stage.update(dt, { t: tv, beat: run ? beat : ts / 600, kick, f, power: sess.power && run, energy, combo: sess.combo, mult: sess.comboMult, held: run ? sess.active : null, build, laneX: nextLane(tv), reduced: settings.reduced, touch: usePads(), live: run && t > song.start - 0.2 ? 1 : state === 'results' ? 0.8 : 0 });
   const showHw = inPlay() || state === 'paused' || state === 'failed';
-  if (showHw) { highway.update(tv, dt, { sess, f, kick, power: stage.pw, reduced: settings.reduced }); ui.update(sess, Math.max(0, Math.min(1, (t - song.start) / (song.end - song.start)))); }
-  gfx.render(stage.scene, stage.camera, showHw ? highway.scene : null, highway.camera, 0.42 + 0.25 * stage.pw);
+  if (showHw) { highway.update(tv, dt, { sess, f, kick, power: stage.pw, reduced: settings.reduced }); ui.update(sess, Math.max(0, Math.min(1, (t - song.start) / (song.end - song.start))), kick, settings.reduced); }
+  gfx.render(stage.scene, stage.camera, showHw ? highway.scene : null, highway.camera, 0.42 + 0.25 * stage.pw + 1.6 * stage.punch);
 }
 // the boss's eye watches the next note to arrive
 function nextLane(t) { for (let i = highway.from; i < sess.notes.length; i++) { const n = sess.notes[i]; if (n.t > t) { laneX = (n.lane - 2) / 2; break; } } return laneX; }

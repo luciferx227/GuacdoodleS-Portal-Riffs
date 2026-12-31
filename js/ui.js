@@ -58,7 +58,8 @@ export class UI {
     const d = this.d = { score: h('b', { class: 'score' }, '0'), acc: h('span', { class: 'acc' }), pic: h('div', { class: 'medal' }), name: h('strong'), track: h('span'), prog: h('i'), mult: h('b', { class: 'mult' }, 'x1'), combo: h('span', { class: 'combo' }), pips: h('div', { class: 'pips' }, Array.from({ length: 10 }, () => h('i'))), vibe: h('i'), power: h('button', { class: 'power', 'aria-label': 'Portal Power', onpointerdown: (e) => { e.preventDefault(); e.stopPropagation(); A.special(e.timeStamp); } }, h('i'), h('span', {}, 'Portal Power'), h('kbd')), judge: h('div', { class: 'judge' }, h('b'), h('span')), call: h('div', { class: 'call' }), alert: h('div', { class: 'alert' }), coach: h('div', { class: 'coach', hidden: true }), count: h('div', { class: 'count' }) };
     this.pads = h('div', { class: 'pads', 'aria-hidden': 'true' }, LANES.map((l, i) => h('div', { class: 'pad', style: `--c:${l.color}` }, img(l.icon, '', ''), h('kbd', { 'data-l': i }))));
     this.zone = h('div', { class: 'zone' });
-    this.hud = this.screen('hud', h('div', { id: 'hud' }, h('div', { class: 'top' }, h('div', { class: 'song' }, d.pic, h('div', {}, d.name, d.track)), h('div', { class: 'pts' }, d.score, d.acc), h('button', { class: 'btn small pausebtn', 'aria-label': 'Pause', onclick: () => A.pause() }, h('i'), h('i'))), h('div', { class: 'progress' }, d.prog),
+    this.edge_ = h('div', { class: 'edge', 'aria-hidden': 'true' });
+    this.hud = this.screen('hud', h('div', { id: 'hud' }, this.edge_, h('div', { class: 'top' }, h('div', { class: 'song' }, d.pic, h('div', {}, d.name, d.track)), h('div', { class: 'pts' }, d.score, d.acc), h('button', { class: 'btn small pausebtn', 'aria-label': 'Pause', onclick: () => A.pause() }, h('i'), h('i'))), h('div', { class: 'progress' }, d.prog),
       h('div', { class: 'left' }, d.mult, d.pips, d.combo), h('div', { class: 'right' }, h('div', { class: 'vibe', role: 'img', 'aria-label': 'Vibe meter' }, d.vibe, h('span', {}, 'Vibe')), d.power), this.zone, this.pads, d.judge, d.call, d.alert, d.coach, d.count));
     this.pipEls = [...d.pips.children]; this.padEls = [...this.pads.children]; this.last = {};
     /* pause, fail, results */
@@ -108,11 +109,12 @@ export class UI {
   }
   aim(l) { this.padEls.forEach((p, i) => p.classList.toggle('aim', i === l)); }
   setPad(l, on) { this.padEls[l]?.classList.toggle('on', on); }
-  update(s, p) {
+  update(s, p, kick = 0, soft = false) {
     const L = this.last, d = this.d, set = (k, v, f) => { if (L[k] !== v) { L[k] = v; f(v); } };
     set('score', Math.round(s.score), (v) => { d.score.textContent = fmt(v); }); set('acc', s.judged ? pct(s.accuracy) : '', (v) => { d.acc.textContent = v; });
     set('mult', s.mult, (v) => { d.mult.textContent = `x${v}`; d.mult.dataset.m = v; if (v > 1) d.mult.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 220, easing: 'ease-out' }); });
-    set('pips', s.combo >= 30 ? 10 : s.combo % 10, (v) => this.pipEls.forEach((e, i) => e.classList.toggle('on', i < v))); set('combo', s.combo, (v) => { d.combo.textContent = v > 1 ? `${v} combo` : ''; });
+    set('pips', s.combo >= 30 ? 10 : s.combo % 10, (v) => this.pipEls.forEach((e, i) => e.classList.toggle('on', i < v))); set('combo', s.combo, (v) => { d.combo.replaceChildren(...(v > 1 ? [h('b', {}, v), h('span', {}, ' combo')] : [])); if (v > 1 && !soft) d.combo.firstChild.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 150, easing: 'ease-out' }); });
+    set('edge', Math.round((s.power ? 0.6 + 0.4 * kick : s.comboMult >= 4 ? 0.22 + 0.3 * kick : 0) * (soft ? 12 : 25)), (v) => { this.edge_.style.opacity = v / 25; }); set('edgeP', s.power, (v) => this.edge_.classList.toggle('power', v));
     set('vibe', Math.round(s.vibe * 200), (v) => { d.vibe.style.setProperty('--v', v / 200); d.vibe.parentElement.dataset.z = v < 50 ? 'low' : v < 110 ? 'mid' : 'hi'; });
     set('pw', Math.round((s.power ? s.powerLeft : s.meter) * 100), (v) => d.power.style.setProperty('--v', v / 100)); set('ps', s.power ? 'live' : s.meter >= 0.999 ? 'ready' : '', (v) => { d.power.dataset.s = v; }); set('prog', Math.round(p * 500), (v) => { d.prog.style.transform = `scaleX(${v / 500})`; });
   }

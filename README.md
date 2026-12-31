@@ -25,7 +25,7 @@ Then open <http://localhost:8000>. The chart editor is at <http://localhost:8000
 
 Easy uses three lanes, Medium four, and Hard and Expert five. With the mouse, one click plays both notes of a pair, and dragging onto a note with the button held plays it too.
 
-Pressing when there is nothing to hit breaks the combo, drains the vibe and lowers accuracy, so mashing does not work. On touch screens Expert leaves out the fastest runs so it can be played with two thumbs.
+Pressing when there is nothing to hit breaks the combo, drains the vibe and lowers accuracy, so mashing does not work. The riff in the song gets louder while you play it, rings on while you hold a long note, and drops out when you miss. The stage lights follow your playing too: each lane has its own spotlight, and a miss turns them off. On touch screens Expert leaves out the fastest runs so it can be played with two thumbs.
 
 All keys and gamepad buttons can be changed in Settings. Guitar controllers that the browser reports as gamepads use green, red, yellow, blue and orange for the five lanes.
 
@@ -82,6 +82,8 @@ Chart format, with times in seconds and lanes from 0 to 4:
 ```json
 { "bpm": 140, "offset": 0.05, "difficulties": { "easy": [{ "t": 1.2, "lane": 0, "len": 0 }], "medium": [], "hard": [], "expert": [] } }
 ```
+
+An optional `"sections": [{ "t": 72.84, "energy": 1, "drop": 1 }]` marks the parts of the song. `energy` (0 to 1) sets how lively the world is, and `drop` (0 to 1) sets how hard the lights and camera hit when that part starts.
 
 ## Publish on GitHub Pages
 

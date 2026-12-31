@@ -31,7 +31,7 @@ export class Highway {
   constructor(gfx) {
     this.gfx = gfx; this.scene = new THREE.Scene(); this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
     this.press = [0, 0, 0, 0, 0]; this.flash = [0, 0, 0, 0, 0]; this.hold = [0, 0, 0, 0, 0]; this.grab = [0, 0, 0, 0, 0]; this.m4 = new THREE.Matrix4(); this.group = new THREE.Group(); this.scene.add(this.group);
-    this.u = { uT: { value: 0 }, uKick: { value: 0 }, uPower: { value: 0 } };
+    this.u = { uT: { value: 0 }, uKick: { value: 0 }, uPower: { value: 0 }, uVib: { value: 0 } }; this.wave = 0;
   }
   async init() { this.atlas = await gemAtlas(this.gfx.maxAniso); this.build(); }
 
@@ -40,14 +40,16 @@ export class Highway {
     // --- surface
     this.surf = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false,
-      uniforms: { ...this.u, uBg: { value: col('#111') }, uMain: { value: col('#fff') }, uAcc: { value: col('#fff') }, uScroll: { value: 0 }, uPress: { value: this.press }, uFlash: { value: this.flash }, uGrab: { value: this.grab }, uLanes: { value: 5 }, uLane: { value: LANES.map((l) => col(l.color)) }, uLevel: { value: 0 } },
+      uniforms: { ...this.u, uBg: { value: col('#111') }, uMain: { value: col('#fff') }, uAcc: { value: col('#fff') }, uScroll: { value: 0 }, uPress: { value: this.press }, uFlash: { value: this.flash }, uGrab: { value: this.grab }, uLanes: { value: 5 }, uLane: { value: LANES.map((l) => col(l.color)) }, uLevel: { value: 0 }, uWave: { value: 0 } },
       vertexShader: 'uniform float uLanes;varying vec2 vP;void main(){vP=vec2(position.x*uLanes,-position.y);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `uniform float uT,uKick,uPower,uScroll,uPress[5],uFlash[5],uGrab[5],uLanes,uLevel;uniform vec3 uBg,uMain,uAcc,uLane[5];varying vec2 vP;${NOISE}
+      fragmentShader: `uniform float uT,uKick,uPower,uScroll,uPress[5],uFlash[5],uGrab[5],uLanes,uLevel,uWave;uniform vec3 uBg,uMain,uAcc,uLane[5];varying vec2 vP;${NOISE}
       void main(){float x=vP.x+uLanes*.5,z=vP.y;int l=int(clamp(floor(x),0.,uLanes-1.));float fx=fract(x),far=clamp(-z/${LEN.toFixed(1)},0.,1.);
       vec3 c=mix(uBg*.42,uBg*.8+uMain*.02,mod(float(l),2.));
       float s=uScroll-z;vec2 q=vec2(vP.x,mod(s,10.)-5.);float r=length(q),a=atan(q.y,q.x);float sp=abs(fract(r*.62-a/6.2832)-.5);c+=uMain*smoothstep(.1,.02,sp)*smoothstep(2.9,1.8,r)*(.05+.05*uKick+.16*uPower);
       vec3 lc;float pr,fl,gb;for(int i=0;i<5;i++)if(i==l){lc=uLane[i];pr=uPress[i];fl=uFlash[i];gb=uGrab[i];}
       c+=lc*(pr*.22+fl*.34)*pow(1.-far,2.2);
+      // every hit sends a pulse of its colour up the lane; a drop sends one across the whole road
+      c+=lc*fl*.85*exp(-abs(-z-(1.-fl)*17.)*.75)*step(z,0.);c+=mix(uAcc,vec3(1.),.4)*uWave*.8*exp(-abs(-z-(1.-uWave)*26.)*.5);
       float hz=smoothstep(.2,.8,abs(fract(s*.6+fx*.5)-.5)*2.);c=mix(c,vec3(.55,.01,.01)*(.35+.4*hz),gb*.8);
       float ed=min(fx,1.-fx);float fw=fwidth(x)*1.2;float line=smoothstep(fw+.018,.012,ed)*step(.5,x)*step(x,uLanes-.5);c=mix(c,mix(uMain,vec3(1),.35)*.75,line*.65);
       c+=uAcc*uPower*.10*(.5+.5*sin(s*2.-uT*10.));
@@ -62,7 +64,7 @@ export class Highway {
     const flat = new THREE.PlaneGeometry(1, 1); flat.rotateX(-Math.PI / 2);
     this.lines = inst(flat.clone(), this.simple(false), 80, 1);
     // sustain tails: unit plane growing away from the strike line
-    const tail = new THREE.PlaneGeometry(1, 1, 1, 1); tail.rotateX(-Math.PI / 2); tail.translate(0, 0, -0.5);
+    const tail = new THREE.PlaneGeometry(1, 1, 1, 40); tail.rotateX(-Math.PI / 2); tail.translate(0, 0, -0.5);
     this.tails = inst(tail, this.simple(true), MAX, 2);
     this.links = inst(new THREE.BoxGeometry(1, 0.1, 0.13), new THREE.MeshBasicMaterial({ color: '#ffffff' }), 60, 3);
     // gem: slab leaning toward the player so the icon stays readable at speed
@@ -93,9 +95,9 @@ export class Highway {
       fragmentShader: `varying vec2 vU;varying vec4 vD;void main(){float r=length(vU),a=atan(vU.y,vU.x),k=vD.w;float ring=smoothstep(.16,.0,abs(r-(.25+.7*k)));float ray=pow(abs(cos(a*4.+r*3.)),10.)*smoothstep(1.,.2,r)*smoothstep(.0,.3,r);float core=smoothstep(.45,.0,r)*(1.-k);gl_FragColor=vec4(vD.rgb,(ring*.8+ray*.7+core)*(1.-k)*(1.-k));${OUT}}`,
     }), 24, 8); this.blist = [];
     // sparks
-    const SP = this.SP = 160, sg = new THREE.BufferGeometry(); this.sp = { p: new Float32Array(SP * 3), v: new Float32Array(SP * 3), c: new Float32Array(SP * 4), life: new Float32Array(SP), i: 0 };
+    const SP = this.SP = 320, sg = new THREE.BufferGeometry(); this.sp = { p: new Float32Array(SP * 3), v: new Float32Array(SP * 3), c: new Float32Array(SP * 4), life: new Float32Array(SP), i: 0 };
     sg.setAttribute('position', new THREE.BufferAttribute(this.sp.p, 3).setUsage(THREE.DynamicDrawUsage)); sg.setAttribute('color', new THREE.BufferAttribute(this.sp.c, 4).setUsage(THREE.DynamicDrawUsage));
-    this.sparks = new THREE.Points(sg, new THREE.PointsMaterial({ size: 0.13, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.sparks.frustumCulled = false; this.sparks.renderOrder = 9; G.add(this.sparks);
+    this.sparks = new THREE.Points(sg, new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.sparks.frustumCulled = false; this.sparks.renderOrder = 9; G.add(this.sparks);
     // --- the boss's puppet strings
     this.strings = new THREE.Group(); this.strings.visible = false; const sm = new THREE.MeshBasicMaterial({ color: '#ff2a1c', transparent: true, opacity: 0.85 });
     for (const x of [-0.3, 0, 0.3]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 14, 5), sm); c.position.set(x, 7, 0); this.strings.add(c); }
@@ -104,7 +106,8 @@ export class Highway {
   simple(tail) {
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, uniforms: this.u,
-      vertexShader: `varying vec4 vC;varying vec2 vU;attribute vec4 tint;void main(){vC=tint;vU=uv;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}`,
+      // a held note swings like a plucked string, fixed at both ends
+      vertexShader: `uniform float uT,uVib;varying vec4 vC;varying vec2 vU;attribute vec4 tint;void main(){vC=tint;vU=uv;vec3 p=position;${tail ? 'float L=instanceMatrix[2][2];p.x+=step(1.,tint.a)*uVib*min(1.,L*.25)*sin(uv.y*3.1416)*(sin(uv.y*L*1.9-uT*44.)+.5*sin(uv.y*L*3.1+uT*61.));' : ''}gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(p,1.);}`,
       fragmentShader: `uniform float uT;varying vec4 vC;varying vec2 vU;void main(){${tail ? 'float x=abs(vU.x-.5)*2.;float on=step(1.,vC.a);float a=smoothstep(1.,.86,x);vec3 c=mix(vC.rgb,vec3(1),smoothstep(.34,.2,x)*.75);c=mix(c,vec3(.03),smoothstep(.72,.8,x)*.8);c+=on*vC.rgb*(.35+.35*sin(vU.y*40.-uT*26.));gl_FragColor=vec4(c,a*(on>.5?1.:vC.a));' : 'gl_FragColor=vC;'}${OUT}}`,
     });
     return m;
@@ -113,7 +116,8 @@ export class Highway {
   // Fit the road to any screen: full width on phones, a fixed share of height on wide screens.
   layout(touch) {
     const { w, h, aspect } = this.gfx, tall = aspect < 0.8, c = this.camera, L = this.lanes || 5; this.tall = tall; this.touch = touch;
-    const px = Math.min(w * 0.97, h * (touch ? 0.86 : 0.72) * (L + 1) / 6), xw = px / w, ys = touch ? (tall ? -0.5 : -0.42) : -0.72, yf = tall ? 0.2 : touch ? 0.22 : 0.1;
+    // in squarer windows the multiplier and Portal Power need room beside the road
+    const side = tall || h <= 560 ? 0 : w >= 1200 && h >= 960 ? 275 : 215, px = Math.min(w * 0.97, h * (touch ? 0.86 : 0.72) * (L + 1) / 6, Math.max(w * 0.5, w - 2 * side)), xw = px / w, ys = touch ? (tall ? -0.5 : -0.42) : -0.72, yf = tall ? 0.2 : touch ? 0.22 : 0.1;
     c.fov = 42; c.aspect = aspect; const f = Math.tan(c.fov * Math.PI / 360), P5 = 1 / f, P0 = P5 / aspect, ds = P0 * (L / 2 + 0.1) / xw, phi = tall ? 0.5 : 0.46, cs = Math.cos(phi), sn = Math.sin(phi);
     // pick camera height so the far end lands at yf once the strike line sits at ys
     let lo = 0.02, hi = ds / sn; const span = (H) => { const b = (ds - H * sn) / cs, y0 = (-H * cs + b * sn) / ds, d1 = (b + LEN) * cs + H * sn, y1 = (-H * cs + (b + LEN) * sn) / d1; return { b, y0: y0 * P5, y1: y1 * P5 }; };
@@ -127,7 +131,7 @@ export class Highway {
 
   setup(colors, notes, { bpm, offset, lanes, speed }) {
     const [bg, main, acc] = colors; const u = this.surf.uniforms; u.uBg.value.copy(mixc(bg, '#0c0c10', 0.35)); u.uMain.value.set(main); u.uAcc.value.set(acc); u.uLanes.value = lanes; this.rail.uniforms.uC.value.set(main); this.rail.uniforms.uD.value.set(acc);
-    this.notes = notes; this.from = 0; this.bpm = bpm; this.offset = offset; this.speed = speed; this.lanes = lanes; this.blist.length = 0; this.sp.life.fill(0); this.sp.c.fill(0); this.shake = 0;
+    this.notes = notes; this.from = 0; this.bpm = bpm; this.offset = offset; this.speed = speed; this.lanes = lanes; this.blist.length = 0; this.sp.life.fill(0); this.sp.c.fill(0); this.wave = 0;
     for (const a of [this.press, this.flash, this.hold, this.grab]) a.fill(0); this.strings.visible = false;
     HALF = (lanes - 1) / 2; this.road.scale.x = lanes; this.rails.forEach((m, i) => { m.position.x = (i ? 1 : -1) * (lanes / 2 + 0.1); });
     this.targets.forEach((t, i) => { t.g.visible = i < lanes; t.g.position.x = laneX(i); }); this.layout(this.touch);
@@ -137,7 +141,7 @@ export class Highway {
 
   // t = song time at the player's eyes
   update(t, dt, { sess, f, kick, power, reduced }) {
-    const u = this.u; u.uT.value = t; u.uKick.value = reduced ? kick * 0.3 : kick; u.uPower.value = power; const v = this.speed, S = this.surf.uniforms; S.uScroll.value = ((t * v) % 1000 + 1000) % 1000; this.rail.uniforms.uLv.value = f.level;
+    const u = this.u; u.uT.value = t; u.uKick.value = reduced ? kick * 0.3 : kick; u.uPower.value = power; const v = this.speed, S = this.surf.uniforms; S.uScroll.value = ((t * v) % 1000 + 1000) % 1000; this.rail.uniforms.uLv.value = f.level; u.uVib.value = reduced ? 0 : 0.1 + 0.16 * f.mid; this.wave = Math.max(0, this.wave - dt * 1.7); S.uWave.value = this.wave * (reduced ? 0.4 : 1);
     const put = (m, i, x, y, z, sx = 1, sy = 1, sz = 1) => { this.m4.makeScale(sx, sy, sz); this.m4.setPosition(x, y, z); m.setMatrixAt(i, this.m4); };
     // beat and bar lines straight from tempo
     const beat = 60 / this.bpm, tl = this.lines.geometry.attributes.tint; let n = 0;
@@ -150,7 +154,7 @@ export class Highway {
       const o = N[i], z = -(o.t - t) * v; if (z < -LEN) break; const x = laneX(o.lane), a = Math.min(1, (LEN + z) / 4), gone = o.state === MISSED || o.state === STOLEN || o.dropped;
       if (o.len) {
         const zs = o.state === HIT ? Math.min(0, z) : z, ze = Math.max(-LEN, -(o.t + o.len - t) * v), s0 = o.state === HIT && !o.dropped ? 0 : zs;
-        if (s0 > ze && !(o.state === HIT && !o.holding && !o.dropped)) { put(this.tails, q, x, 0.03, Math.min(s0, 3), o.holding ? 0.42 : 0.34, 1, Math.min(s0, 3) - ze); const c = gone ? this.gray : this.lc[o.lane]; tt.setXYZW(q, c.r, c.g, c.b, o.holding ? 1.5 : gone ? 0.35 : 0.8 * a); q++; }
+        if (s0 > ze && !(o.state === HIT && !o.holding && !o.dropped)) { /* tiles lean toward the camera and would hide a short tail lying on the road, so it starts at their top edge */ const up = o.state === PENDING; put(this.tails, q, x, up ? 0.62 : 0.05, Math.min(s0, 3) - (up ? 0.25 : 0), o.holding ? 0.62 : 0.5, 1, Math.max(0.05, Math.min(s0, 3) - ze - (up ? 0.25 : 0))); const c = gone ? this.gray : this.lc[o.lane]; tt.setXYZW(q, c.r, c.g, c.b, o.holding ? 1.5 : gone ? 0.35 : 0.8 * a); q++; }
       }
       if (o.state === HIT || z > 3.2) continue;
       const fade = gone ? Math.max(0, 0.45 - (t - o.t)) : a, pop = 1; if (fade <= 0) continue;
@@ -162,8 +166,8 @@ export class Highway {
     // targets
     for (let l = 0; l < 5; l++) {
       const down = sess.down[l] ? 1 : 0; this.press[l] += (down - this.press[l]) * Math.min(1, dt * 30); this.flash[l] = Math.max(0, this.flash[l] - dt * 4.5); const T = this.targets[l], held = sess.active[l] ? 1 : 0;
-      T.g.position.y = 0.02 - this.press[l] * 0.05; T.pad.material.opacity = 0.5 + 0.35 * this.press[l] + 0.4 * this.flash[l]; const s = 1 + 0.06 * u.uKick.value + 0.16 * this.flash[l]; T.ring.scale.setScalar(s); T.ring.material.color.copy(this.lc[l]).lerp(WHITE, Math.min(1, 0.7 * this.flash[l] + 0.3 * this.press[l]));
-      if (held && !reduced && Math.random() < dt * 40) this.spark(l, 1);
+      T.g.position.y = 0.02 - this.press[l] * 0.05; T.pad.material.opacity = 0.5 + 0.35 * this.press[l] + 0.4 * this.flash[l]; const s = 1 + 0.08 * u.uKick.value + 0.24 * this.flash[l] + (held && !reduced ? 0.1 + 0.14 * f.mid : 0); T.ring.scale.setScalar(s); T.ring.material.color.copy(this.lc[l]).lerp(WHITE, Math.min(1, 0.7 * this.flash[l] + 0.3 * this.press[l] + 0.4 * held));
+      if (held && !reduced && Math.random() < dt * 60) this.spark(l, 1);
     }
     // bursts
     let b = 0; const cam = this.camera; for (let i = this.blist.length - 1; i >= 0; i--) { const e = this.blist[i]; e.k += dt / e.life; if (e.k >= 1) { this.blist.splice(i, 1); continue; } if (b >= 24) continue; this.m4.compose(P.set(laneX(e.l), 0.25, 0.1), cam.quaternion, V.setScalar(e.size * (0.7 + 0.5 * e.k))); this.bursts.setMatrixAt(b, this.m4); this.bd.setXYZW(b, e.c.r, e.c.g, e.c.b, e.k); b++; }
@@ -176,7 +180,8 @@ export class Highway {
     if (cur) { const drop = held ? 0 : Math.max(0, (cur.t - t) / cur.warn), jig = held ? Math.sin(t * 60) * 0.05 * (held.taps / held.need) : Math.sin(t * 5) * 0.06; this.strings.position.set(laneX(cur.lane) + jig, drop * drop * 5, 0); }
   }
   spark(l, n) { const sp = this.sp, c = this.lc[l]; for (let k = 0; k < n; k++) { const i = sp.i = (sp.i + 1) % this.SP, j = i * 3, a = Math.random() * 6.28, s = 1 + Math.random() * 2.4; sp.p[j] = laneX(l); sp.p[j + 1] = 0.2; sp.p[j + 2] = 0; sp.v[j] = Math.cos(a) * s * 0.7; sp.v[j + 1] = 2 + Math.random() * 2.6; sp.v[j + 2] = Math.sin(a) * s * 0.5 + 0.6; sp.c.set([c.r, c.g, c.b, 1], i * 4); sp.life[i] = 1; } }
-  hit(l, judge, star, reduced) { this.flash[l] = 1; const big = judge === 'perfect'; this.blist.push({ l, k: 0, life: 0.26, size: star ? 2.1 : big ? 1.75 : 1.35, c: star ? GOLD : big ? this.lc[l].clone().lerp(WHITE, 0.35) : this.lc[l] }); if (!reduced) this.spark(l, big ? 8 : 4); }
+  hit(l, judge, star, reduced) { this.flash[l] = 1; const big = judge === 'perfect'; this.blist.push({ l, k: 0, life: 0.3, size: star ? 2.5 : big ? 2.1 : 1.5, c: star ? GOLD : big ? this.lc[l].clone().lerp(WHITE, 0.35) : this.lc[l] }); if (!reduced) this.spark(l, star ? 18 : big ? 12 : 5); }
+  drop(k) { this.wave = k; }
   snap(l) { this.flash[l] = 1; this.spark(l, 24); this.blist.push({ l, k: 0, life: 0.4, size: 3, c: col('#ff3020') }); }
 }
 const WHITE = col('#fff'), GOLD = col('#ffd84a'), P = new THREE.Vector3(), V = new THREE.Vector3();

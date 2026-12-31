@@ -20,6 +20,14 @@ class Clock {
   at(perfMs) { if (this.off === null) this.sample(); return perfMs / 1000 + this.off; }
 }
 
+// One finished mix has no separate lead, so the riff's own range is lifted while the player plays it
+// and drops out when they miss, leaving drums and sub. Values in dB.
+const RIFF = { idle: -4, play: 2, power: 3.5, drop: -9, miss: -16 };
+
+// Rounds off peaks above 0.75 so a lifted riff cannot crackle. Unlike a compressor it adds no delay.
+// A shaper only reads -1..1, so the signal arrives at half level and the curve doubles it back.
+const softClip = () => Float32Array.from({ length: 4097 }, (_, i) => { const x = (i / 2048 - 1) * 2, a = Math.abs(x); return a <= 0.75 ? x : Math.sign(x) * (0.75 + 0.25 * Math.tanh((a - 0.75) / 0.25)); });
+
 export class AudioEngine {
   constructor(settings) { this.s = settings; this.ctx = null; this.track = null; this.cache = null; this.f = { bass: 0, mid: 0, high: 0, level: 0, hit: 0 }; }
 
@@ -29,10 +37,11 @@ export class AudioEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC({ latencyHint: 'interactive' });
       const c = this.ctx, g = (v = 1) => { const n = c.createGain(); n.gain.value = v; return n; };
-      this.master = g(0.95); this.master.connect(c.destination);
+      this.master = g(0.95 / 2); const lim = c.createWaveShaper(); lim.curve = softClip(); this.master.connect(lim).connect(c.destination);
       this.music = g(this.s.musicVol); this.sfx = g(this.s.sfxVol); this.muffle = c.createBiquadFilter(); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5;
+      this.riff = c.createBiquadFilter(); this.riff.type = 'peaking'; this.riff.frequency.value = 900; this.riff.Q.value = 0.35; this.riff.gain.value = RIFF.idle;
       this.duck = g(); this.fade = g(); this.amb = g(0);
-      this.fade.connect(this.muffle).connect(this.duck).connect(this.music).connect(this.master);
+      this.fade.connect(this.riff).connect(this.muffle).connect(this.duck).connect(this.music).connect(this.master);
       this.sfx.connect(this.master); this.amb.connect(this.music);
       this.an = c.createAnalyser(); this.an.fftSize = 2048; this.an.smoothingTimeConstant = 0.55; this.music.connect(this.an);
       this.bins = new Uint8Array(this.an.frequencyBinCount); this.clock = new Clock(c); this.buildSfx();
@@ -106,7 +115,7 @@ export class AudioEngine {
     const key = `${ch.id}.${Math.round(buf.duration * 1000)}.${start}.${end}.${o.bpm ?? ''}.${o.offset ?? ''}`;
     chart ??= cachedChart(key);
     if (!chart) { chart = await autoChart(buf, { bpm: o.bpm || undefined, offset: o.offset ?? undefined, t0: start, t1: end, onProgress: (p) => onProgress(0.15 + p * 0.85, 'Listening and writing a chart') }); cacheChart(key, chart); }
-    return { id: ch.id, demo: false, title: o.title || o.file.split('/').pop(), artist: o.artist, backing: buf, lead: null, chart, start, end, fadeIn: o.fadeIn, fadeOut: o.fadeOut, kicks: null, sections: [], barDur: 240 / chart.bpm };
+    return { id: ch.id, demo: false, title: o.title || o.file.split('/').pop(), artist: o.artist, backing: buf, lead: null, chart, start, end, fadeIn: o.fadeIn, fadeOut: o.fadeOut, kicks: null, sections: chart.sections ?? [], barDur: 240 / chart.bpm };
   }
 
   /* ---------- playback ---------- */
@@ -119,7 +128,7 @@ export class AudioEngine {
     if (from > song.start + 0.05) { f.setValueAtTime(0.0001, at); f.linearRampToValueAtTime(1, at + 0.08); }
     else if (song.fadeIn) { f.setValueAtTime(0, at); f.linearRampToValueAtTime(1, at + song.fadeIn); }
     if (song.fadeOut) { const z = this.track.zero + song.end; if (z - song.fadeOut > at) { f.setValueAtTime(1, z - song.fadeOut); f.linearRampToValueAtTime(0, z); } }
-    for (const [p, v] of [[this.duck.gain, 1], [this.muffle.frequency, 20000]]) { p.cancelScheduledValues(0); p.setValueAtTime(v, c.currentTime); }
+    for (const [p, v] of [[this.duck.gain, 1], [this.muffle.frequency, 20000], [this.riff.gain, song.lead ? 0 : RIFF.idle]]) { p.cancelScheduledValues(0); p.setValueAtTime(v, c.currentTime); }
   }
   stopTrack() { const t = this.track; if (!t) return; for (const x of [t.back, t.lead]) if (x) { try { x.s.stop(); } catch { /* never started */ } x.s.disconnect(); x.g.disconnect(); } this.track = null; }
   // Song position being HEARD at a performance timestamp (ms).
@@ -136,13 +145,15 @@ export class AudioEngine {
   }
   songTime(perfMs = performance.now()) { return this.track ? this.clock.at(perfMs) - this.track.zero - this.latency : 0; }
 
-  // Miss feedback: demo tracks lose only the lead; MP3s dip and muffle for a moment.
+  // Hits and misses change the song itself. Demo tracks have a lead to mute; MP3s use the riff filter.
+  riffTo(db, tau, back) { const now = this.ctx.currentTime, g = this.riff.gain; g.cancelScheduledValues(now); g.setTargetAtTime(db, now, tau); if (back) g.setTargetAtTime(RIFF.idle, now + back, 0.12); }
   missMusic() {
     const t = this.track; if (!t) return; const now = this.ctx.currentTime;
     if (t.lead) { const g = t.lead.g.gain; g.cancelScheduledValues(now); g.setTargetAtTime(0, now, 0.012); g.setTargetAtTime(1, now + 0.45, 0.06); this.leadMuted = true; }
-    else { const g = this.duck.gain, f = this.muffle.frequency; g.cancelScheduledValues(now); f.cancelScheduledValues(now); g.setTargetAtTime(0.6, now, 0.02); f.setTargetAtTime(700, now, 0.02); g.setTargetAtTime(1, now + 0.28, 0.08); f.setTargetAtTime(20000, now + 0.28, 0.12); }
+    else this.riffTo(RIFF.miss, 0.012, 1.6);   // out until the next hit
   }
-  hitMusic() { const t = this.track; if (t?.lead && this.leadMuted) { const now = this.ctx.currentTime, g = t.lead.g.gain; g.cancelScheduledValues(now); g.setTargetAtTime(1, now, 0.008); this.leadMuted = false; } }
+  hitMusic(held, power) { const t = this.track; if (t && !t.lead) this.riffTo(power ? RIFF.power : RIFF.play, 0.008, held ? 0 : 0.26); if (t?.lead && this.leadMuted) { const now = this.ctx.currentTime, g = t.lead.g.gain; g.cancelScheduledValues(now); g.setTargetAtTime(1, now, 0.008); this.leadMuted = false; } }
+  holdEnd(early) { const t = this.track; if (t && !t.lead) this.riffTo(early ? RIFF.drop : RIFF.idle, 0.03, early ? 0.35 : 0); }
   collapse() { const t = this.track; if (!t) return; const now = this.ctx.currentTime; for (const x of [t.back, t.lead]) if (x) { x.s.playbackRate.setValueAtTime(1, now); x.s.playbackRate.linearRampToValueAtTime(0.25, now + 1.3); } const f = this.fade.gain; f.cancelScheduledValues(now); f.setValueAtTime(1, now); f.linearRampToValueAtTime(0, now + 1.4); }
 
   // Per-frame analyser features, 0..1.
